@@ -6,18 +6,31 @@ const mocks = vi.hoisted(() => ({
     prisma: {
       webhook: {
         findMany: vi.fn(),
+        updateMany: vi.fn(),
+        update: vi.fn(),
       },
       poolSnapshot: {
         create: vi.fn(),
       },
+      alertPriceState: {
+        findMany: vi.fn(),
+        upsert: vi.fn(),
+      },
     },
-    upsertPricePoints: vi.fn().mockResolvedValue(undefined),
+    upsertPricePoints: vi.fn().mockImplementation((points: any[]) => ({
+      inserted: points,
+      duplicate: [],
+      quarantined: [],
+    })),
     // Synthetic paging tokens carry no TOID, so the ingesters fall back to
     // the ledger stored on the cursor row.
     getIndexerState: vi.fn().mockResolvedValue({ cursor: '0', ledger: 64702061 }),
     setIndexerCursor: vi.fn().mockResolvedValue(undefined),
   },
   horizonCall: vi.fn(),
+  // #775: alerts are no longer dispatched by venue adapters, they are checked
+  // against the pair's aggregate price by the evaluator.
+  aggregate: vi.fn(),
 }))
 
 vi.mock('../db', () => ({
@@ -25,6 +38,20 @@ vi.mock('../db', () => ({
   upsertPricePoints: mocks.db.upsertPricePoints,
   getIndexerState: mocks.db.getIndexerState,
   setIndexerCursor: mocks.db.setIndexerCursor,
+}))
+
+vi.mock('../pairsRegistry', () => ({
+  getActivePairs: () => [
+    {
+      pairKey: 'XLM-USD',
+      assetA: { code: 'XLM', issuer: null },
+      assetB: { code: 'USD', issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' },
+    },
+  ],
+}))
+
+vi.mock('../aggregator/vwap', () => ({
+  getAggregatedPrice: mocks.aggregate,
 }))
 
 vi.mock('../network/clients', () => ({
@@ -48,6 +75,7 @@ import { snapshotPool, ingestPoolTrades, _getLastPrice as getAmmLastPrice, _rese
 import { ingestPool as ingestSoroswapPool, _getLastPrice as getSoroswapLastPrice, _resetLastPrice as resetSoroswapLastPrice } from '../ingest/venues/soroswap'
 import { ingestAquariusPair, _getLastPrice as getAquariusLastPrice, _resetLastPrice as resetAquariusLastPrice } from '../ingest/venues/aquarius'
 import { dispatchPriceUpdate } from '../webhookDispatcher'
+import { evaluateAlertsOnce } from '../alerts/evaluator'
 import type { WatchedPair } from '../types'
 
 const mockPair: WatchedPair = {
@@ -69,7 +97,7 @@ function makeTradeRecord(id: string, priceN: number, priceD: number) {
 }
 
 describe('Dual-network alerts and price tracking (#188)', () => {
-  const testnetWebhook = {
+    const testnetWebhook = {
     id: 'wh-testnet',
     network: 'testnet',
     url: 'https://testnet.example.com/webhook',
@@ -78,6 +106,8 @@ describe('Dual-network alerts and price tracking (#188)', () => {
     threshold: 0.10,
     direction: 'above',
     secret: 'secret-testnet',
+    armed: true,
+    lastFiredAt: null,
     createdAt: new Date(),
   }
 
@@ -90,6 +120,8 @@ describe('Dual-network alerts and price tracking (#188)', () => {
     threshold: 0.10,
     direction: 'above',
     secret: 'secret-mainnet',
+    armed: true,
+    lastFiredAt: null,
     createdAt: new Date(),
   }
 
@@ -99,6 +131,11 @@ describe('Dual-network alerts and price tracking (#188)', () => {
     resetAmmLastPrice()
     resetSoroswapLastPrice()
     resetAquariusLastPrice()
+
+    mocks.db.prisma.alertPriceState.findMany.mockResolvedValue([])
+    mocks.db.prisma.alertPriceState.upsert.mockResolvedValue({} as any)
+    mocks.db.prisma.webhook.updateMany.mockResolvedValue({ count: 1 })
+    mocks.db.prisma.webhook.update.mockResolvedValue({} as any)
 
     global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 } as Response)
 
@@ -137,11 +174,22 @@ describe('Dual-network alerts and price tracking (#188)', () => {
       // Testnet lastPrice must still be 0.08, not overridden by mainnet
       expect(getSdexLastPrice('testnet', mockPair.pairKey)).toBe(0.08)
 
-      // ── STEP 3: Second trade on testnet at price 0.11 (crosses above 0.10 from 0.08) ─
+      // ── STEP 3: Second trade on testnet at price 0.11 ────────────────────────
       mocks.horizonCall.mockResolvedValueOnce({
         records: [makeTradeRecord('t-testnet-2', 11, 100)],
       })
       await ingestSdexPair(mockPair, 'testnet')
+
+      // #775: a venue tick no longer evaluates alerts — that fired one alert per
+      // venue for a single market move. The per-venue tracker is still the #188
+      // contract this suite guards, and it is still network-scoped.
+      expect(global.fetch).not.toHaveBeenCalled()
+      expect(getSdexLastPrice('testnet', mockPair.pairKey)).toBe(0.11)
+
+      // The pair-level evaluator is what fires: previous 0.08 -> aggregate 0.11.
+      mocks.db.prisma.alertPriceState.findMany.mockResolvedValue([{ pairKey: 'XLM-USD', price: '0.08' }] as any)
+      mocks.aggregate.mockResolvedValue({ price: 0.11, stale: false, confidence: 'high' })
+      await evaluateAlertsOnce('testnet')
 
       // Testnet crossed above threshold! ONLY testnet webhook should fire
       expect(global.fetch).toHaveBeenCalledOnce()
@@ -149,7 +197,6 @@ describe('Dual-network alerts and price tracking (#188)', () => {
       expect(calledUrl).toBe('https://testnet.example.com/webhook')
       const payload = JSON.parse(calledOpts.body)
       expect(payload.price).toBe(0.11)
-      expect(getSdexLastPrice('testnet', mockPair.pairKey)).toBe(0.11)
     })
   })
 

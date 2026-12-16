@@ -9,7 +9,7 @@ import { config, getNetworkConfig, type NetworkName } from './config'
 import { getEnabledNetworks } from './network/enabledNetworks'
 import { createLogger } from './logger'
 import { redis } from './redis'
-import { checkDatabaseReachable, pgPool } from './db'
+import { connectAndReportTimeLimits, pgPool } from './db'
 import { assertSchemaValid } from './db/schemaVerify'
 import { applyMigrations } from './db/migrate'
 import { buildApp } from './app'
@@ -27,6 +27,7 @@ import {
   startInProcessOracleComparison,
 } from './jobs/oracleComparison'
 import { createRateRetentionQueue, startRateRetentionWorker, scheduleRateRetention, pruneAllRateNetworks, RATE_RETENTION_DAYS } from './jobs/lendingRateRetention'
+import { createAuditRetentionQueue, startAuditRetentionWorker, scheduleAuditRetention, pruneAllAuditTables, AUDIT_TABLES } from './jobs/auditRetention'
 import { POOL_SNAPSHOT_RETENTION_ENABLED, poolSnapshotRetentionJob } from './jobs/poolSnapshotRetention'
 import { startScheduledJob } from './jobs/scheduledJob'
 import {
@@ -34,9 +35,11 @@ import {
   startPricePointsPartitionWorker,
   schedulePricePointsPartitionMaintenance,
   runPricePointsMaintenance,
+  ensureTodaysPricePointsPartition,
   PRICE_POINTS_RETENTION_DAYS,
 } from './jobs/pricePointsPartitionJob'
 import { loadPersistedPairs, getActivePairs } from './pairsRegistry'
+import { startAlertEvaluator } from './alerts/evaluator'
 import { markHealthy, recordCrash } from './ingester/restart'
 import { markBootComplete } from './health'
 import { startSep40Publisher } from './publish/publisher'
@@ -82,8 +85,10 @@ async function main() {
     log.warn({ err }, 'redis unavailable, continuing without cache')
   }
 
+  // Throws if Postgres is unreachable (fatal, as before). Reading back the
+  // session time limits only ever warns — see connectAndReportTimeLimits.
   try {
-    await checkDatabaseReachable()
+    await connectAndReportTimeLimits()
   } catch (err) {
     log.error({ err }, 'postgresql unreachable')
     throw err
@@ -91,8 +96,15 @@ async function main() {
   log.info('postgresql connected')
 
   // Verify database schema matches expected tables and columns (#352)
-  await assertSchemaValid()
-  log.info('database schema verified')
+  const schemaResult = await assertSchemaValid()
+  log.info(
+    {
+      valid: schemaResult.valid,
+      missingTables: schemaResult.missingTables.length,
+      missingColumns: schemaResult.missingColumns.length,
+    },
+    schemaResult.valid ? 'database schema verified' : 'database core schema verified with non-core warnings',
+  )
 
   // ── Load persisted runtime pairs ──────────────────────────────────────────
   await loadPersistedPairs()
@@ -171,7 +183,10 @@ async function main() {
     }
   }
 
-  await safePrune()
+  // Backgrounded: after an outage this can drain millions of rows, and none of
+  // that work is needed before ingesters start writing prices again. safePrune
+  // catches and logs its own failures, so it cannot reject unhandled.
+  void safePrune()
 
   {
     let fallbackTimer: NodeJS.Timeout | undefined
@@ -273,7 +288,8 @@ async function main() {
     }
   }
 
-  await safeRatePrune()
+  // Backgrounded for the same reason as the snapshot prune above.
+  void safeRatePrune()
 
   {
     let rateRetentionQueue: ReturnType<typeof createRateRetentionQueue> | undefined
@@ -287,6 +303,48 @@ async function main() {
       log.warn({ err }, 'lending rate retention worker unavailable; falling back to hourly in-process prune')
       await Promise.allSettled([rateRetentionQueue?.close(), rateRetentionWorker?.close()])
       setInterval(() => { void safeRatePrune() }, 60 * 60 * 1000).unref()
+    }
+  }
+
+  // ── Audit table retention ───────────────────────────────────────────────
+  // venue_dispersions, quarantined_price_points and oracle_publications are
+  // append-only audit records with writers but, until now, no clean-up. Like
+  // the other retention jobs the prune runs once at boot and then on the
+  // BullMQ schedule — losing Redis must not mean losing retention, so fall
+  // back to a plain hourly in-process timer when the queue is unavailable.
+  // Unlike the other jobs the boot prune is NOT awaited: a cold prune works
+  // through three audit tables pair by pair with pauses between batches and
+  // can take a long time on a large backlog, and boot must not wait on it.
+  // safeAuditPrune catches its own errors, so the floating promise is safe.
+  const safeAuditPrune = async () => {
+    try {
+      const counts = await pruneAllAuditTables()
+      for (const config of AUDIT_TABLES) {
+        for (const [network, pruned] of Object.entries(counts[config.table])) {
+          if (pruned > 0) {
+            log.info({ table: config.table, network, pruned, retentionDays: config.retentionDays }, 'pruned audit rows older than retention window')
+          }
+        }
+      }
+    } catch (err) {
+      log.error({ err }, 'audit prune failed')
+    }
+  }
+
+  void safeAuditPrune()
+
+  {
+    let auditRetentionQueue: ReturnType<typeof createAuditRetentionQueue> | undefined
+    let auditRetentionWorker: ReturnType<typeof startAuditRetentionWorker> | undefined
+    try {
+      auditRetentionQueue = createAuditRetentionQueue()
+      auditRetentionWorker = startAuditRetentionWorker()
+      await scheduleAuditRetention(auditRetentionQueue)
+      log.info('audit retention worker started')
+    } catch (err) {
+      log.warn({ err }, 'audit retention worker unavailable; falling back to hourly in-process prune')
+      await Promise.allSettled([auditRetentionQueue?.close(), auditRetentionWorker?.close()])
+      setInterval(() => { void safeAuditPrune() }, 60 * 60 * 1000).unref()
     }
   }
 
@@ -332,7 +390,12 @@ async function main() {
     }
   }
 
-  await safeMaintainPartitions()
+  // Partition availability is the exception: an ingester cannot write a
+  // timestamp with no partition, so today's partition is ensured here, before
+  // the ingesters start. The call is time-bounded internally; the rest of the
+  // maintenance window (future partitions, expired drops) is background work.
+  await ensureTodaysPricePointsPartition()
+  void safeMaintainPartitions()
 
   {
     let partitionQueue: ReturnType<typeof createPricePointsPartitionQueue> | undefined
@@ -400,7 +463,7 @@ async function main() {
   const enabledNetworks = getEnabledNetworks()
   log.info({ networks: enabledNetworks }, 'starting ingesters')
   for (const network of enabledNetworks) {
-    for (const adapter of getEnabledAdapters()) {
+    for (const adapter of getEnabledAdapters(network)) {
       restartIngester(adapter.name, network, () => startVenueAdapter(adapter, network))
     }
     restartIngester('Snapshot', network, () => startSnapshotIngester(network))
@@ -416,6 +479,15 @@ async function main() {
     } else {
       log.info({ network }, 'SEP-40 publication disabled; publisher not started')
     }
+
+    // #775: threshold webhooks are checked against the pair's aggregate price
+    // — the value /price serves — once per network on a short timer. Venue
+    // ticks no longer dispatch alerts, so one market move cannot fire one
+    // alert per venue, and two pools of a pair on either side of a threshold
+    // cannot fire on every poll. Its durable state is the per-(pair, network)
+    // previous price in `alert_price_states`, so a restart neither loses nor
+    // invents a crossing.
+    startAlertEvaluator(network)
   }
 
   for (const network of enabledNetworks) {

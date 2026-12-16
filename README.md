@@ -83,6 +83,9 @@ npx @modelcontextprotocol/inspector npm run mcp:server
 | Aquarius | `aquarius_amm` | Liquidity Pool | Aquarius AMM liquidity pools |
 | DeFindex | `defindex_vault` | Vault | DeFindex yield vaults on Soroban, priced per share |
 | Phoenix | `phoenix_amm` | Liquidity Pool | Phoenix AMM pools on Soroban |
+| KuCoin | `KuCoin` | Order Book | KuCoin centralized spot exchange |
+| Gate.io | `Gate.io` | Order Book | Gate.io centralized spot exchange |
+| Coinbase | `coinbase_cex` | Order Book | Coinbase Exchange centralized spot exchange (public ticker, no API key); off unless enabled per network |
 <!-- VENUES:END -->
 
 ## Endpoints
@@ -177,7 +180,7 @@ the committed table differs from a fresh generation.
 | Over the past week, which oracle tracked the market most closely? | `GET /v1/compare/:asset/summary` | `GET /compare/XLM/summary?window=7d&network=testnet` |
 | How has the gap between an oracle and the market moved over time? | `GET /v1/compare/:asset/history` | `GET /compare/XLM/history?window=7d&network=testnet` |
 | What is the weighted price of a custom portfolio basket of assets? | `GET /v1/basket` | `GET /basket?asset=XLM&asset=USDC&weight=0.6&weight=0.4&network=testnet` |
-| Do these assets move together, or are they genuinely diversified? | `GET /v1/correlation` | `GET /correlation?asset=XLM&asset=USDC&window=30d&network=testnet` |
+| Do these assets move together, or are they genuinely diversified? | `GET /v1/correlation` | `GET /correlation?assets=XLM,EURC&quote=USDC&window=30d&network=testnet` |
 | Which pairs disagree most across venues right now? | `GET /v1/dispersion` | `GET /dispersion?network=testnet` |
 | The venues disagree on this pair — which one is the outlier? | `GET /v1/dispersion/:assetA/:assetB` | `GET /dispersion/XLM/USDC?network=mainnet` |
 | Is this pair trading above or below the centralised exchanges? | `GET /v1/premium/:assetA/:assetB` | `GET /premium/XLM/USDC?network=testnet` |
@@ -401,6 +404,8 @@ Pool utilisation and exhaustion metrics are exposed on `GET /metrics`:
 - `db_pool_connections_idle`: Number of idle connections ready in pool.
 - `db_pool_connections_waiting`: Requests queued waiting for an available connection.
 - `db_pool_exhaustion_errors_total`: Counter incremented whenever connection acquisition times out. Requests encountering pool exhaustion fail with an explicit `503 Service Unavailable` (`DB_POOL_EXHAUSTED`) rather than generic latency or unhandled timeouts.
+- `db_query_timeouts_total{kind}`: Statements Postgres cancelled at `DB_STATEMENT_TIMEOUT_MS` (`kind="statement"`) and sessions it ended at `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` (`kind="idle_in_transaction"`). A request whose query is cancelled fails with `503` (`DB_QUERY_TIMEOUT`).
+- `db_statement_timeout_seconds`: The statement limit new pool connections ask for; `0` means none (turned off, or a pooler refused it). Behaviour through a pooler is in `docs/RUNBOOK.md` → "Query time limits".
 
 ### GraphQL Subscriptions (live prices)
 
@@ -913,7 +918,7 @@ docker compose ps
 ```
 The API will be available at `http://localhost:3002`. Database migrations run automatically on startup.
 
-`docker compose ps` shows each service's health. `lens` reports `healthy` only once `/ready` is green — the server has finished booting, migrations are applied, and Postgres and Redis are reachable. Until then it shows `starting` (or `unhealthy` if boot fails), even though the process is already listening: `/status` answers as soon as the server listens, so it cannot tell you the stack is ready. `postgres` and `redis` have their own health checks, and Lens waits for both before starting.
+`docker compose ps` shows each service's health. `lens` reports `healthy` once `/live` is green — that only means the process is alive and its event loop is turning; it says nothing about boot or dependencies. To tell whether the stack is actually ready to serve, poll `/ready` separately: it stays unhealthy until boot finishes, migrations are applied, and Postgres and Redis are reachable. Until then `lens` shows `starting` (or `unhealthy` if the process dies), even though the process is already listening: `/status` answers as soon as the server listens, so it cannot tell you the stack is ready. `postgres` and `redis` have their own health checks, and Lens waits for both before starting.
 
 ## Quick Start (Manual)
 

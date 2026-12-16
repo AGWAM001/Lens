@@ -1,9 +1,13 @@
 import { Queue, Worker } from 'bullmq'
-import { pgPool } from '../db'
+// Retention is deliberate long work: longRunningDb runs each statement with
+// DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS (default: no limit) instead of the
+// pool-wide DB_STATEMENT_TIMEOUT_MS that guards request traffic.
+import { longRunningDb } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
 import { getEnabledNetworks } from '../network/enabledNetworks'
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
+import { scheduleRetentionJob } from './scheduleRetentionJob'
 
 const log = createLogger('job:rate-retention')
 
@@ -56,7 +60,7 @@ export async function pruneOldRates(
   let batchNumber = 0
 
   while (true) {
-    const result = await pgPool.query(
+    const result = await longRunningDb.query(
       `WITH batch AS (
          SELECT ctid
          FROM lending_rates
@@ -89,9 +93,25 @@ export async function pruneOldRates(
 /**
  * Prunes every network in `getEnabledNetworks()` and returns the pruned row
  * count per network.
+ *
+ * Single-flight: the boot pass and the immediate scheduled run would otherwise
+ * drain the same table at once. A second caller joins the run in progress.
  */
-export async function pruneAllRateNetworks(
+let pruneInFlight: Promise<Partial<Record<NetworkName, number>>> | null = null
+
+export function pruneAllRateNetworks(
   retentionDays: number = RATE_RETENTION_DAYS
+): Promise<Partial<Record<NetworkName, number>>> {
+  if (pruneInFlight) return pruneInFlight
+
+  pruneInFlight = pruneAllRateNetworksOnce(retentionDays).finally(() => {
+    pruneInFlight = null
+  })
+  return pruneInFlight
+}
+
+async function pruneAllRateNetworksOnce(
+  retentionDays: number
 ): Promise<Partial<Record<NetworkName, number>>> {
   const counts: Partial<Record<NetworkName, number>> = {}
   const errors: Error[] = []
@@ -137,10 +157,5 @@ export function startRateRetentionWorker() {
 
 /** Schedules the rate retention prune to run hourly (and once on startup). */
 export async function scheduleRateRetention(queue: Queue) {
-  await queue.add(
-    'prune',
-    {},
-    { repeat: { every: 60 * 60 * 1000 }, jobId: 'rate-retention:prune' }
-  )
-  await queue.add('prune', {})
+  await scheduleRetentionJob(queue, { jobName: 'prune', jobId: 'rate-retention:prune' })
 }

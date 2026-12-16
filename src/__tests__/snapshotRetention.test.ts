@@ -4,7 +4,15 @@ const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
 
 vi.mock('../db', () => ({
   prisma: {},
-  pgPool: { query: mockQuery },
+  // Retention runs through longRunningDb so the pool-wide statement_timeout
+  // cannot cut it off. The request pool throws, so a regression back to
+  // pgPool fails every test here.
+  longRunningDb: { query: mockQuery },
+  pgPool: {
+    query: () => {
+      throw new Error('retention must use longRunningDb, not pgPool')
+    },
+  },
 }))
 
 // bullmq pulls in ioredis at import time; stub it so the unit under test loads
@@ -168,6 +176,36 @@ describe('pruneAllNetworks', () => {
 
     expect(Object.keys(counts)).toEqual([activeNetwork])
     expect([...new Set(mockQuery.mock.calls.map(c => c[1][0]))]).toEqual([activeNetwork])
+  })
+
+  it('joins the prune already running instead of starting a second one', async () => {
+    process.env.ENABLED_NETWORKS = 'testnet'
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    mockQuery.mockImplementation(async () => {
+      await gate
+      return { rowCount: 0 }
+    })
+
+    const first = pruneAllNetworks()
+    const second = pruneAllNetworks()
+
+    // The boot pass and the immediate scheduled job overlap by design; the
+    // second caller must observe the first run rather than drain the table too.
+    expect(second).toBe(first)
+    release()
+    await Promise.all([first, second])
+    expect(mockQuery).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a fresh prune once the previous run settles', async () => {
+    process.env.ENABLED_NETWORKS = 'testnet'
+    mockQuery.mockResolvedValue({ rowCount: 0 })
+
+    await pruneAllNetworks()
+    await pruneAllNetworks()
+
+    expect(mockQuery).toHaveBeenCalledTimes(2)
   })
 
   it('still prunes the other network when one fails, then reports the failure', async () => {

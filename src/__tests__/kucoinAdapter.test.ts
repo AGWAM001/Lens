@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  upsertPricePoints: vi.fn().mockResolvedValue(undefined),
+  upsertPricePoints: vi.fn().mockImplementation((points: any[]) =>
+    Promise.resolve({ inserted: points, duplicate: [], quarantined: [] })
+  ),
   dispatchPriceUpdate: vi.fn().mockResolvedValue(undefined),
   publishPriceUpdate: vi.fn(),
 }))
@@ -235,7 +237,9 @@ describe('KuCoin Adapter - CexAdapter & VenueAdapter Interface Contract', () => 
       }),
     })
 
-    const book = await kucoinAdapter.fetchOrderBook('XLM', 'USDT', 1)
+    const fetchOrderBook = kucoinAdapter.fetchOrderBook
+    expect(fetchOrderBook).toBeDefined()
+    const book = await fetchOrderBook!('XLM', 'USDT', 1)
     expect(book).not.toBeNull()
     expect(book!.pair).toBe('XLM/USDT')
     expect(book!.bids).toHaveLength(1)

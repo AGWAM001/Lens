@@ -1,5 +1,8 @@
 import { Queue, Worker } from 'bullmq'
-import { pgPool } from '../db'
+// Retention is deliberate long work: longRunningDb runs each statement with
+// DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS (default: no limit) instead of the
+// pool-wide DB_STATEMENT_TIMEOUT_MS that guards request traffic.
+import { longRunningDb } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
 import { getEnabledNetworks } from '../network/enabledNetworks'
 import {
@@ -8,6 +11,7 @@ import {
 } from '../metrics'
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
+import { scheduleRetentionJob } from './scheduleRetentionJob'
 
 const log = createLogger('job:price-points-retention')
 
@@ -86,7 +90,7 @@ export async function rollupOldPricePoints(
     throw new RangeError('Retention days must be a non-negative number')
   }
 
-  const result = await pgPool.query(
+  const result = await longRunningDb.query(
     `WITH points_to_rollup AS (
        SELECT network, pair_key, date_trunc('hour', timestamp) AS bucket,
               price, base_volume, source, timestamp
@@ -190,7 +194,7 @@ export async function pruneOldPricePoints(
   let batchNumber = 0
 
   while (true) {
-    const result = await pgPool.query(
+    const result = await longRunningDb.query(
       `WITH batch AS (
          SELECT ctid
          FROM price_points
@@ -297,10 +301,5 @@ export function startPricePointsRetentionWorker() {
 
 /** Schedules the retention prune to run hourly (and once on startup). */
 export async function schedulePricePointsRetention(queue: Queue) {
-  await queue.add(
-    'prune',
-    {},
-    { repeat: { every: 60 * 60 * 1000 }, jobId: 'price-points-retention:prune' }
-  )
-  await queue.add('prune', {})
+  await scheduleRetentionJob(queue, { jobName: 'prune', jobId: 'price-points-retention:prune' })
 }

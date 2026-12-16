@@ -1,9 +1,13 @@
 import { Queue, Worker } from 'bullmq'
-import { pgPool } from '../db'
+// Retention is deliberate long work: longRunningDb runs each statement with
+// DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS (default: no limit) instead of the
+// pool-wide DB_STATEMENT_TIMEOUT_MS that guards request traffic.
+import { longRunningDb } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
 import { getEnabledNetworks } from '../network/enabledNetworks'
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
+import { scheduleRetentionJob } from './scheduleRetentionJob'
 
 const log = createLogger('job:snapshot-retention')
 
@@ -61,7 +65,7 @@ export async function pruneOldSnapshots(
   let batchNumber = 0
 
   while (true) {
-    const result = await pgPool.query(
+    const result = await longRunningDb.query(
       `WITH batch AS (
          SELECT ctid
          FROM price_snapshots
@@ -98,9 +102,28 @@ export async function pruneOldSnapshots(
  * Prunes every network in `getEnabledNetworks()` and returns the pruned row
  * count per network. A failure on one network does not stop the others from
  * being pruned; the failures are rethrown together once all have been tried.
+ *
+ * Single-flight: the boot pass and the first scheduled run overlap by design
+ * (the queue is asked for an immediate job), and a prune after an outage can
+ * take minutes. A second caller joins the run already in progress instead of
+ * starting another drain over the same table. Once it settles, the next call
+ * starts fresh.
  */
-export async function pruneAllNetworks(
+let pruneInFlight: Promise<Partial<Record<NetworkName, number>>> | null = null
+
+export function pruneAllNetworks(
   retentionDays: number = SNAPSHOT_RETENTION_DAYS
+): Promise<Partial<Record<NetworkName, number>>> {
+  if (pruneInFlight) return pruneInFlight
+
+  pruneInFlight = pruneAllNetworksOnce(retentionDays).finally(() => {
+    pruneInFlight = null
+  })
+  return pruneInFlight
+}
+
+async function pruneAllNetworksOnce(
+  retentionDays: number
 ): Promise<Partial<Record<NetworkName, number>>> {
   const counts: Partial<Record<NetworkName, number>> = {}
   const errors: Error[] = []
@@ -152,10 +175,5 @@ export function startSnapshotRetentionWorker() {
 
 /** Schedules the retention prune to run hourly (and once on startup). */
 export async function scheduleSnapshotRetention(queue: Queue) {
-  await queue.add(
-    'prune',
-    {},
-    { repeat: { every: 60 * 60 * 1000 }, jobId: 'snapshot-retention:prune' }
-  )
-  await queue.add('prune', {})
+  await scheduleRetentionJob(queue, { jobName: 'prune', jobId: 'snapshot-retention:prune' })
 }

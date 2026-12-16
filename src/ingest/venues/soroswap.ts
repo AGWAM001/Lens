@@ -24,7 +24,6 @@ import { price_rejected_total } from '../../metrics'
 import { getRpcServer } from '../../network/clients'
 import { upsertPricePoints } from '../../db'
 import { markIngestSuccess } from '../../metrics'
-import { dispatchPriceUpdate } from '../../webhookDispatcher'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import { fetchWithTimeout } from '../../fetch'
@@ -373,7 +372,7 @@ export async function ingestPool(
     if (signal?.aborted) return
 
     const now = new Date()
-    const res = await upsertPricePoints(
+    const { inserted } = await upsertPricePoints(
       [
         {
           assetA: pair.assetA.code,
@@ -397,32 +396,29 @@ export async function ingestPool(
           eventId: `soroswap-${poolEntry.poolAddress}-${reserveA}-${reserveB}`,
         },
       ],
-      network
-    )
+        network
+      )
+
+    // The RPC poll succeeded even when the reserves were unchanged. Announce
+    // a price update only when a new observation was actually stored.
     markIngestSuccess('Soroswap', network)
-    const acceptedPoints: any[] = (res && typeof res === 'object' && 'acceptedPoints' in res)
-      ? (res as any).acceptedPoints
-      : [spotPrice]
+    if (inserted.length === 0) return
 
-    if (acceptedPoints.length > 0) {
-      const trackerKey = pair.pairKey
-      const { previousPrice } = setLastPrice('Soroswap', network, trackerKey, spotPrice)
+    const trackerKey = pair.pairKey
+    setLastPrice('Soroswap', network, trackerKey, spotPrice)
 
-      publishPriceUpdate({
-        pair: pair.pairKey,
-        price: spotPrice,
-        ts: new Date().toISOString(),
-        network,
-      })
+    publishPriceUpdate({
+      pair: pair.pairKey,
+      price: spotPrice,
+      ts: (
+        inserted[inserted.length - 1].sourceTime ??
+        inserted[inserted.length - 1].observedAt ??
+        inserted[inserted.length - 1].timestamp ??
+        new Date()
+      ).toISOString(),
+      network,
+    })
 
-      dispatchPriceUpdate({
-        assetA: pair.assetA.code,
-        assetB: pair.assetB.code,
-        previousPrice,
-        currentPrice: spotPrice,
-        network,
-      }).catch((err) => log.error({ pool: poolEntry.poolAddress, err }, 'webhook dispatch error'))
-    }
 
     log.info(
       { pair: pair.pairKey, pool: poolEntry.poolAddress, price: spotPrice },

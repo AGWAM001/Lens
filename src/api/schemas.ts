@@ -151,6 +151,18 @@ export const statusResponseSchema = {
         },
       },
     },
+    schema: {
+      type: ['object', 'null'],
+      required: ['valid', 'coreValid', 'missingTableCount', 'missingColumnCount', 'checkedAt'],
+      additionalProperties: false,
+      properties: {
+        valid: { type: 'boolean' },
+        coreValid: { type: 'boolean' },
+        missingTableCount: { type: 'integer' },
+        missingColumnCount: { type: 'integer' },
+        checkedAt: { type: 'string' },
+      },
+    },
   },
 } as const
 
@@ -219,7 +231,7 @@ export const priceResponseSchema = {
     vwap5m: { type: ['number', 'string'] },
     vwap1h: { type: ['number', 'string'] },
     vwap24h: { type: ['number', 'string'] },
-    priceChange24h: { type: ['number', 'string'] },
+    priceChange24h: { type: ['number', 'string', 'null'] },
     sources: { type: 'integer' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low', 'unknown'] },
     lastTradeAgeSeconds: { type: ['integer', 'null'] },

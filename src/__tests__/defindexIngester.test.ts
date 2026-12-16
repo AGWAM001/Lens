@@ -44,7 +44,9 @@ vi.mock('../pairsRegistry', () => ({
 }))
 
 vi.mock('../db', () => ({
-  upsertPricePoints: vi.fn().mockResolvedValue(undefined),
+  upsertPricePoints: vi.fn().mockImplementation((points: any[]) =>
+    Promise.resolve({ inserted: points, duplicate: [], quarantined: [] })
+  ),
   getIndexerState: vi.fn(),
   setIndexerCursor: vi.fn(),
 }))
@@ -53,6 +55,7 @@ vi.mock('../events', () => ({ publishPriceUpdate: vi.fn() }))
 vi.mock('../network/clients', () => ({ getRpcServer: vi.fn() }))
 
 // ── Imports ───────────────────────────────────────────────────────────────────
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   calcSharePrice,
   deriveDeFindexPricePoints,

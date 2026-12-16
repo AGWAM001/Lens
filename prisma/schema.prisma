@@ -335,18 +335,40 @@ model SettlementAttempt {
 }
 
 model Webhook {
-  id        String   @id @default(uuid())
-  network   String   @default("testnet")
-  url       String
-  assetA    String   @map("asset_a")
-  assetB    String   @map("asset_b")
-  threshold Float
-  direction String
-  secret    String
-  createdAt DateTime @default(now()) @map("created_at")
+  id           String    @id @default(uuid())
+  network      String    @default("testnet")
+  url          String
+  assetA       String    @map("asset_a")
+  assetAIssuer String?   @map("asset_a_issuer")
+  assetB       String    @map("asset_b")
+  assetBIssuer String?   @map("asset_b_issuer")
+  threshold    Float
+  direction    String
+  secret       String
+  armed        Boolean?
+  lastFiredAt  DateTime? @map("last_fired_at")
+  lastAttemptAt DateTime? @map("last_attempt_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
 
   @@index([network, assetA, assetB])
   @@map("webhooks")
+}
+
+/// The price an alert evaluation last saw for a pair, one row per
+/// (network, pair). Threshold alerts are checked against the pair's aggregate
+/// price rather than each venue's (#775), so this is the pair-level "previous
+/// price" a crossing is detected from. It is persisted rather than kept in
+/// memory so a restart resumes from the last evaluated price instead of losing
+/// the crossing that happened meanwhile or inventing one by treating the first
+/// post-restart price as the previous price.
+model AlertPriceState {
+  pairKey   String   @map("pair_key")
+  network   String   @default("testnet")
+  price     Decimal  @db.Decimal(36, 18)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@id([network, pairKey])
+  @@map("alert_price_states")
 }
 
 /// Permanent webhook failures are retained for 30-day diagnosis only; replay is
@@ -380,8 +402,19 @@ model ApiKey {
   dailyQuotaCents  Int?      @default(500) @map("daily_quota_cents")
   overagePolicy    String    @default("block") @map("overage_policy")
   scopes           String[]  @default([])
+  createdByAdminId String?   @map("created_by_admin_id")
 
   @@map("api_keys")
+}
+
+model AdminCredential {
+  id         String    @id @default(uuid())
+  name       String    @unique
+  hash       String    @unique
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@map("admin_credentials")
 }
 
 model IngestionGap {

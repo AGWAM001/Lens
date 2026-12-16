@@ -3,14 +3,18 @@
  *
  * Tests cover:
  * - calcSpotPrice: pure function — no mocks needed
- * - ingestPool: mocked upsertPricePoints + dispatchPriceUpdate
+ * - ingestPool: mocked upsertPricePoints (alerts are evaluated per pair, not here — #775)
  * - fetchSoroswapTokenList: mocked global fetch
  * - ingestPair: pair filtering / skipping logic
  */
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 vi.mock('../db', () => ({
-  upsertPricePoints: vi.fn().mockResolvedValue(undefined),
+  upsertPricePoints: vi.fn().mockImplementation((points: any[]) => ({
+    inserted: points,
+    duplicate: [],
+    quarantined: [],
+  })),
 }))
 
 const mockLogger = vi.hoisted(() => ({
@@ -30,8 +34,10 @@ vi.mock('../webhookDispatcher', () => ({
   dispatchPriceUpdate: vi.fn().mockResolvedValue(undefined),
 }))
 
-// We mock fetchPoolReserves and fetchPoolsFromFactory at module level so
-// ingestPool / ingestPair tests can control RPC responses without a live node.
+vi.mock('../events', () => ({
+  publishPriceUpdate: vi.fn(),
+}))
+
 vi.mock('../ingest/venues/soroswap', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../ingest/venues/soroswap')>()
   return {
@@ -44,6 +50,7 @@ vi.mock('../ingest/venues/soroswap', async (importOriginal) => {
 })
 
 // ── Imports ──────────────────────────────────────────────────────────────────
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   calcSpotPrice,
   ingestPool,
@@ -59,8 +66,10 @@ import {
   type PoolEntry,
   type SoroswapToken,
 } from '../ingest/venues/soroswap'
+import { fetchOk, fetchFailed } from '../ingest/fetchResult'
 import { upsertPricePoints } from '../db'
 import { dispatchPriceUpdate } from '../webhookDispatcher'
+import { publishPriceUpdate } from '../events'
 import { price_rejected_total } from '../metrics'
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -178,13 +187,11 @@ describe('ingestPool', () => {
     // rejects, ingestPool bails early, dispatchPriceUpdate is never called),
     // so re-establish the default resolution every time.
     vi.clearAllMocks()
-    ;(upsertPricePoints as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
-    // clearAllMocks resets call history but not implementations, so restore the
-    // default resolved behavior each test starts from. Without this, a prior
-    // test's mockRejectedValue could survive into the next one under shuffled
-    // ordering.
-    ;(upsertPricePoints as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
-    ;(dispatchPriceUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    ;(upsertPricePoints as ReturnType<typeof vi.fn>).mockImplementation((points: any[]) => ({
+      inserted: points,
+      duplicate: [],
+      quarantined: [],
+    }))
   })
 
   it('stores a price point when reserves are non-zero', async () => {
@@ -204,9 +211,32 @@ describe('ingestPool', () => {
       ]),
       'mainnet'
     )
-    expect(dispatchPriceUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ assetA: 'XLM', assetB: 'USDC' })
-    )
+    // #775: a pool snapshot is one venue's price for the pair, so it must not
+    // evaluate alerts — checking each pool fired an alert on every poll when
+    // two pools of the pair sat on either side of the threshold. The pair-level
+    // evaluator (src/alerts/evaluator.ts) owns that decision now.
+    expect(dispatchPriceUpdate).not.toHaveBeenCalled()
+  })
+
+  it('publishes one update for an unchanged pool polled ten times', async () => {
+    const mockFetch = vi.fn().mockResolvedValue([10_000_000n, 2_000_000n])
+
+    await ingestPool(mockPoolEntry, mockPair as any, mockFetch, 'mainnet', fetchTokenDecimals)
+    expect(publishPriceUpdate).toHaveBeenCalledTimes(1)
+
+    // The same reserve state re-derives the same identity, so every later poll
+    // is a duplicate. None of them may look like a fresh price observation.
+    ;(upsertPricePoints as ReturnType<typeof vi.fn>).mockImplementation((points: any[]) => ({
+      inserted: [],
+      duplicate: points,
+      quarantined: [],
+    }))
+    for (let poll = 0; poll < 9; poll++) {
+      await ingestPool(mockPoolEntry, mockPair as any, mockFetch, 'mainnet', fetchTokenDecimals)
+    }
+
+    expect(publishPriceUpdate).toHaveBeenCalledTimes(1)
+    expect(dispatchPriceUpdate).not.toHaveBeenCalled() // #775: alerts are evaluated per pair, not per venue write
   })
 
   it('skips price storage when pool is empty (zero reserves)', async () => {
@@ -333,17 +363,20 @@ describe('fetchSoroswapTokenList', () => {
   })
 
   it('returns tokens from a successful fetch', async () => {
-    ;(fetchSoroswapTokenList as ReturnType<typeof vi.fn>).mockResolvedValue([xlmToken, usdcToken])
+    ;(fetchSoroswapTokenList as ReturnType<typeof vi.fn>).mockResolvedValue(fetchOk([xlmToken, usdcToken]))
 
     const result = await fetchSoroswapTokenList()
-    expect(result).toHaveLength(2)
-    expect(result[0].symbol).toBe('XLM')
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.data).toHaveLength(2)
+      expect(result.data[0].symbol).toBe('XLM')
+    }
   })
 
-  it('returns empty array on fetch failure', async () => {
-    ;(fetchSoroswapTokenList as ReturnType<typeof vi.fn>).mockResolvedValue([])
+  it('returns a failure result on fetch failure', async () => {
+    ;(fetchSoroswapTokenList as ReturnType<typeof vi.fn>).mockResolvedValue(fetchFailed(new Error('token list unreachable')))
 
     const result = await fetchSoroswapTokenList()
-    expect(result).toEqual([])
+    expect(result.ok).toBe(false)
   })
 })

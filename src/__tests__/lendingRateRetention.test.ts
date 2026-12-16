@@ -4,7 +4,15 @@ const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
 
 vi.mock('../db', () => ({
   prisma: {},
-  pgPool: { query: mockQuery },
+  // Retention runs through longRunningDb so the pool-wide statement_timeout
+  // cannot cut it off. The request pool throws, so a regression back to
+  // pgPool fails every test here.
+  longRunningDb: { query: mockQuery },
+  pgPool: {
+    query: () => {
+      throw new Error('retention must use longRunningDb, not pgPool')
+    },
+  },
 }))
 
 vi.mock('bullmq', () => ({
@@ -102,5 +110,22 @@ describe('pruneAllRateNetworks', () => {
     const counts = await pruneAllRateNetworks(30)
     expect(typeof counts).toBe('object')
     expect(mockQuery).toHaveBeenCalled()
+  })
+
+  it('joins the prune already running instead of starting a second one', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    mockQuery.mockImplementation(async () => {
+      await gate
+      return { rowCount: 0 }
+    })
+
+    const first = pruneAllRateNetworks(30)
+    const second = pruneAllRateNetworks(30)
+
+    expect(second).toBe(first)
+    release()
+    await Promise.all([first, second])
+    expect(mockQuery).toHaveBeenCalledTimes(1)
   })
 })

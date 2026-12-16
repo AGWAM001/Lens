@@ -86,6 +86,14 @@ export interface NetworkConfig {
     /** Reflector oracle contract ID for this network. */
     reflectorContractId: string
   }
+  coinbase: {
+    /**
+     * Whether the Coinbase Exchange venue is polled and written on this
+     * network (#644). Off unless COINBASE_ENABLED_<NETWORK> is "true", so a
+     * deployment that never asked for an exchange feed does not start one.
+     */
+    enabled: boolean
+  }
   blend: {
     /** Whether Blend lending rate ingestion is enabled on this network. */
     enabled: boolean
@@ -161,6 +169,23 @@ function makePairKey(a: AssetId, b: AssetId): string {
 function positiveNumber(raw: string | undefined, fallback: number): number {
   const parsed = Number(raw)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+
+/**
+ * A Postgres time limit in milliseconds, where 0 means "no limit".
+ *
+ * Unset or blank keeps the default; `0`, `off` and `false` turn the limit off;
+ * a non-negative number is used as-is (floored to whole milliseconds, capped
+ * at Postgres' INT_MAX). Anything else falls back to the default rather than
+ * throwing, so a typo never stops the service from starting.
+ */
+export function dbTimeoutMs(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback
+  const value = raw.trim().toLowerCase()
+  if (value === 'off' || value === 'false') return 0
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback
+  return Math.min(Math.floor(parsed), 2_147_483_647)
 }
 
 /**
@@ -420,6 +445,13 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
     (process.env[`REFLECTOR_ENABLED_${suffix}`] ?? 'true').toLowerCase() !== 'false' &&
     isUsableContractId(reflectorContractId, `REFLECTOR_CONTRACT_ID_${suffix}`)
 
+  // ── Coinbase Exchange (CEX reference price) ───────────────────────────────
+  // Opt-in per network and off by default: turning it on starts polling an
+  // outside exchange, which an existing deployment never asked for. Only an
+  // explicit "true" enables it, so an empty value or a typo leaves it off.
+  const coinbaseEnabled =
+    (process.env[`COINBASE_ENABLED_${suffix}`] ?? '').trim().toLowerCase() === 'true'
+
   // ── Blend lending protocol ────────────────────────────────────────────────
   // The v1/v2 labels below are for readers only. The ingester reads each
   // pool's version from the wasm hash of its contract instance and skips a
@@ -577,6 +609,7 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
       poolCacheTtlMs: phoenixPoolCacheTtlMs,
     },
     oracle: { enabled: oracleEnabled, reflectorContractId },
+    coinbase: { enabled: coinbaseEnabled },
     blend: {
       enabled: blendEnabled,
       pools: parsedBlendPools,
@@ -619,6 +652,25 @@ const globalConfig = {
     url: process.env.DATABASE_URL ?? 'postgresql://lens:lens@localhost:5432/lens',
     connectionLimit: parseInt(process.env.DB_POOL_SIZE ?? '10', 10),
     poolTimeoutMs: parseInt(process.env.DB_POOL_TIMEOUT_MS ?? '5000', 10),
+    /**
+     * Server-side time limits for the raw `pgPool` connections (see src/db.ts).
+     * Without them one slow query holds a pooled connection for as long as it
+     * runs, and DB_POOL_SIZE stuck queries stop every route on the instance.
+     *
+     * - `statementTimeoutMs` — Postgres cancels any statement running longer
+     *   than this (SQLSTATE 57014) and the connection stays usable.
+     * - `idleInTransactionTimeoutMs` — Postgres ends a session left idle inside
+     *   an open transaction for longer than this (SQLSTATE 25P03), releasing
+     *   the locks it holds.
+     * - `longRunningStatementTimeoutMs` — the limit for deliberate long work
+     *   (retention deletes, partition maintenance, backfill). 0 = no limit.
+     *
+     * 0, "off" or "false" turns a limit off. An unparsable value falls back to
+     * the default rather than failing start-up.
+     */
+    statementTimeoutMs: dbTimeoutMs(process.env.DB_STATEMENT_TIMEOUT_MS, 30_000),
+    idleInTransactionTimeoutMs: dbTimeoutMs(process.env.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS, 60_000),
+    longRunningStatementTimeoutMs: dbTimeoutMs(process.env.DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS, 0),
   },
   redis: {
     url: process.env.REDIS_URL ?? 'redis://localhost:6379',
@@ -847,4 +899,3 @@ export function getPairReconciliationThreshold(pairKey: string): number {
   const norm = pairKey.toUpperCase()
   return config.reconciliation.pairThresholds[norm] ?? config.reconciliation.thresholdPct
 }
-

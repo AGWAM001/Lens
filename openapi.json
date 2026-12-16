@@ -807,7 +807,7 @@
         "x-category": "Core Pricing & Trade Execution",
         "operationId": "getFiatPrice",
         "summary": "Convert asset price to fiat currency with NGN support (#290)",
-        "description": "Converts the asset USD price to a supported fiat currency using a dated static reference rate table (overridable via FIAT_RATES_JSON). Exposes rateTimestamp, rateAgeSeconds, stale, supportedCurrencies, and fiatRatesAsOf so callers can inspect rate freshness.",
+        "description": "Converts the asset USD price to a supported fiat currency using a dated static reference rate table (overridable via FIAT_RATES_JSON). Exposes rateTimestamp, rateAgeSeconds, stale, supportedCurrencies, and fiatRatesAsOf so callers can inspect rate freshness. The USD leg is priced from a watched pair against a dollar stablecoin (USDC or USD), named in `pair`; an asset with no such pair returns 404 (`unknown_pair`) and a price-database failure returns 503 (`upstream_unavailable`) — no price is ever fabricated. A dollar stablecoin itself sits at the peg (source `stablecoin_peg`) with no observed price timestamp, so `priceAgeSeconds` is null for it.",
         "security": [],
         "parameters": [
           {
@@ -845,6 +845,9 @@
                     "priceInFiat",
                     "baseUsdPrice",
                     "fiatPerUsd",
+                    "pair",
+                    "priceTimestamp",
+                    "priceAgeSeconds",
                     "crossLegs",
                     "supportedCurrencies",
                     "fiatRatesAsOf",
@@ -864,10 +867,27 @@
                       "type": "number"
                     },
                     "baseUsdPrice": {
-                      "type": "number"
+                      "type": "number",
+                      "description": "Price of one unit of the asset in USD, taken from the named dollar pair (`pair`) in the correct direction, or 1.0 for a dollar stablecoin at its peg. Never a hard-coded fallback."
                     },
                     "fiatPerUsd": {
                       "type": "number"
+                    },
+                    "pair": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The dollar-stablecoin pair the USD leg was priced from (e.g. XLM/USDC), or null when the asset is itself a dollar stablecoin."
+                    },
+                    "priceTimestamp": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true,
+                      "description": "Timestamp of the newest price point used for the USD leg, or null for a dollar stablecoin at its peg (the peg is a convention, not an observation)."
+                    },
+                    "priceAgeSeconds": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "Age in seconds of the price used for the USD leg."
                     },
                     "crossLegs": {
                       "type": "array",
@@ -885,6 +905,10 @@
                           },
                           "source": {
                             "type": "string"
+                          },
+                          "pair": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "asOf": {
                             "type": "string",
@@ -927,8 +951,14 @@
           "400": {
             "description": "Invalid parameters"
           },
+          "404": {
+            "description": "No dollar price exists for the asset (code `unknown_pair`): Lens has no watched pair for it against a dollar stablecoin. No price is returned."
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "The price database failed (code `upstream_unavailable`). No price is returned."
           }
         }
       }
@@ -1293,6 +1323,23 @@
               "maximum": 5000,
               "default": 500
             }
+          },
+          {
+            "$ref": "#/components/parameters/DecimalFormatHeader"
+          },
+          {
+            "name": "decimals",
+            "in": "query",
+            "required": false,
+            "description": "Decimal formatting. Set to `string` for exact decimal strings.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "number",
+                "string"
+              ],
+              "default": "number"
+            }
           }
         ],
         "responses": {
@@ -1341,19 +1388,54 @@
                             "format": "date-time"
                           },
                           "open": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           },
                           "high": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           },
                           "low": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           },
                           "close": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           },
                           "volume": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           }
                         }
                       }
@@ -1480,6 +1562,23 @@
           },
           {
             "$ref": "#/components/parameters/NetworkQuery"
+          },
+          {
+            "$ref": "#/components/parameters/DecimalFormatHeader"
+          },
+          {
+            "name": "decimals",
+            "in": "query",
+            "required": false,
+            "description": "Decimal formatting. Set to `string` for exact decimal strings.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "number",
+                "string"
+              ],
+              "default": "number"
+            }
           }
         ],
         "responses": {
@@ -1569,10 +1668,24 @@
                             "format": "date-time"
                           },
                           "price": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           },
                           "volume": {
-                            "type": "number"
+                            "oneOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
                           }
                         }
                       }
@@ -2050,12 +2163,11 @@
             "name": "sampleInterval",
             "in": "query",
             "required": false,
-            "description": "Sampling grid width in seconds.",
+            "description": "Optional fixed sampling grid width in seconds (omit for continuous event-time weighting).",
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 3600,
-              "default": 60
+              "maximum": 3600
             }
           },
           {
@@ -3412,18 +3524,19 @@
     "/v1/correlation": {
       "get": {
         "x-question": "Do these assets move together, or are they genuinely diversified?",
-        "x-example": "GET /correlation?asset=XLM&asset=USDC&window=30d&network=testnet",
+        "x-example": "GET /correlation?assets=XLM,EURC&quote=USDC&window=30d&network=testnet",
         "x-order": 26,
         "x-category": "Comparative Analytics & Market Quality",
         "operationId": "getCorrelation",
         "summary": "Compute price correlation matrix across a basket of assets over a window",
+        "description": "Every requested asset is priced in one quote asset, read only from the\none watched pair between that asset and the quote (the stored\ndirection is honoured; no cross rates are derived). Codes match\ncase-insensitively. Prices are bucketed in the database, one close per\nasset per bucket, and the Pearson coefficient is computed on\nbucket-to-bucket simple returns over intervals both assets share.\nA cell with no coefficient says why in `reason`: `ambiguous_asset`\n(the code matches more than one pair against the quote, e.g. two\nissuers; listed in `ambiguousAssets`), `no_quote_pair` (no pair\nagainst the quote; listed in `unquotedAssets`), `no_data_in_window`\n(the pair exists but has no prices in the window),\n`insufficient_overlap`, or `zero_variance` (returns never change;\n`status: zero_variance`).\n",
         "security": [],
         "parameters": [
           {
             "name": "assets",
             "in": "query",
             "required": true,
-            "description": "Comma-separated or repeated asset codes (at least two)",
+            "description": "Comma-separated or repeated asset codes, at least two and at most ten. Must not include the quote asset.",
             "schema": {
               "oneOf": [
                 {
@@ -3437,7 +3550,19 @@
                 }
               ]
             },
-            "example": "XLM,USDC"
+            "example": "XLM,EURC"
+          },
+          {
+            "name": "quote",
+            "in": "query",
+            "required": false,
+            "description": "Asset code every requested asset is priced in. Defaults to USDC. Must not be one of the requested assets.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9]{1,12}$",
+              "default": "USDC"
+            },
+            "example": "USDC"
           },
           {
             "name": "window",
@@ -3473,7 +3598,14 @@
             }
           },
           "400": {
-            "description": "Missing or invalid parameters"
+            "description": "Missing or invalid parameters, more than ten assets, or the quote asset listed in assets (invalid_parameter)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -3736,6 +3868,9 @@
           },
           "400": {
             "description": "Invalid webhook definition"
+          },
+          "404": {
+            "description": "Pair not watched"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -4486,7 +4621,8 @@
           "STALE_DATA",
           "INVALID_PRICE",
           "INTERNAL_ERROR",
-          "DB_POOL_EXHAUSTED"
+          "DB_POOL_EXHAUSTED",
+          "DB_QUERY_TIMEOUT"
         ]
       },
       "Error": {
@@ -5409,6 +5545,8 @@
             ]
           },
           "priceChange24h": {
+            "nullable": true,
+            "description": "24-hour percentage change vs a reference price observed 24 to 26 hours ago, or null when no price was observed in that range.",
             "oneOf": [
               {
                 "type": "number"
@@ -6267,7 +6405,9 @@
             "type": "integer"
           },
           "sampleIntervalSeconds": {
-            "type": "integer"
+            "type": "integer",
+            "nullable": true,
+            "description": "Requested fixed sampling interval in seconds, or null when using continuous event-time weighting."
           },
           "startTime": {
             "type": "string",
@@ -7892,9 +8032,14 @@
         "required": [
           "network",
           "window",
+          "quote",
+          "method",
+          "bucketSeconds",
           "startTime",
           "endTime",
           "assets",
+          "unquotedAssets",
+          "ambiguousAssets",
           "matrix",
           "sampleCounts",
           "pairs"
@@ -7919,6 +8064,21 @@
               "30d"
             ]
           },
+          "quote": {
+            "type": "string",
+            "description": "Asset code every series is priced in"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "pearson_simple_returns"
+            ],
+            "description": "Pearson coefficient on bucket-to-bucket simple returns of the bucket close"
+          },
+          "bucketSeconds": {
+            "type": "integer",
+            "description": "Bucket width used for the series (60 up to 1h, 300 up to 24h, 3600 up to 7d, 14400 beyond)"
+          },
           "startTime": {
             "type": "string",
             "format": "date-time"
@@ -7931,6 +8091,23 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "unquotedAssets": {
+            "type": "array",
+            "description": "Requested assets with no watched pair against the quote",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ambiguousAssets": {
+            "type": "object",
+            "description": "Requested assets whose code matches more than one pair against the quote, with those pair keys. They are refused rather than pooled.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "matrix": {
@@ -7946,7 +8123,7 @@
           },
           "sampleCounts": {
             "type": "object",
-            "description": "Overlapping sample count per pair",
+            "description": "Number of returns over shared intervals per pair",
             "additionalProperties": {
               "type": "object",
               "additionalProperties": {
@@ -7969,6 +8146,7 @@
           "assetB",
           "coefficient",
           "status",
+          "reason",
           "sampleCount",
           "provenance"
         ],
@@ -7983,14 +8161,28 @@
           "coefficient": {
             "type": "number",
             "nullable": true,
-            "description": "Pearson correlation coefficient between -1 and 1, or null if insufficient"
+            "description": "Pearson correlation coefficient of returns between -1 and 1, or null when it cannot be computed"
           },
           "status": {
             "type": "string",
             "enum": [
               "computed",
-              "insufficient"
+              "insufficient",
+              "zero_variance"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "ambiguous_asset",
+              "no_quote_pair",
+              "no_data_in_window",
+              "insufficient_overlap",
+              "zero_variance",
+              null
+            ],
+            "description": "Why the coefficient is null; null when computed"
           },
           "sampleCount": {
             "type": "integer"
@@ -8242,7 +8434,12 @@
         "type": "object",
         "required": [
           "id",
-          "secret"
+          "secret",
+          "assetA",
+          "assetB",
+          "network",
+          "threshold",
+          "direction"
         ],
         "additionalProperties": false,
         "properties": {
@@ -8251,6 +8448,29 @@
           },
           "secret": {
             "type": "string"
+          },
+          "assetA": {
+            "type": "string"
+          },
+          "assetB": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "testnet",
+              "mainnet"
+            ]
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "above",
+              "below"
+            ]
           }
         }
       },

@@ -207,7 +207,7 @@ export interface paths {
         };
         /**
          * Convert asset price to fiat currency with NGN support (#290)
-         * @description Converts the asset USD price to a supported fiat currency using a dated static reference rate table (overridable via FIAT_RATES_JSON). Exposes rateTimestamp, rateAgeSeconds, stale, supportedCurrencies, and fiatRatesAsOf so callers can inspect rate freshness.
+         * @description Converts the asset USD price to a supported fiat currency using a dated static reference rate table (overridable via FIAT_RATES_JSON). Exposes rateTimestamp, rateAgeSeconds, stale, supportedCurrencies, and fiatRatesAsOf so callers can inspect rate freshness. The USD leg is priced from a watched pair against a dollar stablecoin (USDC or USD), named in `pair`; an asset with no such pair returns 404 (`unknown_pair`) and a price-database failure returns 503 (`upstream_unavailable`) — no price is ever fabricated. A dollar stablecoin itself sits at the peg (source `stablecoin_peg`) with no observed price timestamp, so `priceAgeSeconds` is null for it.
          */
         get: operations["getFiatPrice"];
         put?: never;
@@ -706,7 +706,22 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Compute price correlation matrix across a basket of assets over a window */
+        /**
+         * Compute price correlation matrix across a basket of assets over a window
+         * @description Every requested asset is priced in one quote asset, read only from the
+         *     one watched pair between that asset and the quote (the stored
+         *     direction is honoured; no cross rates are derived). Codes match
+         *     case-insensitively. Prices are bucketed in the database, one close per
+         *     asset per bucket, and the Pearson coefficient is computed on
+         *     bucket-to-bucket simple returns over intervals both assets share.
+         *     A cell with no coefficient says why in `reason`: `ambiguous_asset`
+         *     (the code matches more than one pair against the quote, e.g. two
+         *     issuers; listed in `ambiguousAssets`), `no_quote_pair` (no pair
+         *     against the quote; listed in `unquotedAssets`), `no_data_in_window`
+         *     (the pair exists but has no prices in the window),
+         *     `insufficient_overlap`, or `zero_variance` (returns never change;
+         *     `status: zero_variance`).
+         */
         get: operations["getCorrelation"];
         put?: never;
         post?: never;
@@ -960,7 +975,7 @@ export interface components {
          * @description Stable machine-readable error code. Branch on this, never on `error`, which is human-readable.
          * @enum {string}
          */
-        ErrorCode: "missing_parameter" | "invalid_parameter" | "bad_network" | "bad_interval" | "bad_window" | "unsupported" | "unknown_pair" | "unwatched_pair" | "pair_already_watched" | "unauthorized" | "not_found" | "upstream_unavailable" | "internal_error" | "rate_limited" | "payment_required" | "payment_invalid" | "payment_verification_failed" | "quota_exceeded" | "admin_not_configured" | "admin_unauthorized" | "missing" | "malformed" | "unknown" | "revoked" | "expired" | "insufficient_scope" | "discovery_database_unavailable" | "VALIDATION_ERROR" | "UNSUPPORTED_PARAMETER" | "INVALID_NETWORK" | "STALE_DATA" | "INVALID_PRICE" | "INTERNAL_ERROR" | "DB_POOL_EXHAUSTED";
+        ErrorCode: "missing_parameter" | "invalid_parameter" | "bad_network" | "bad_interval" | "bad_window" | "unsupported" | "unknown_pair" | "unwatched_pair" | "pair_already_watched" | "unauthorized" | "not_found" | "upstream_unavailable" | "internal_error" | "rate_limited" | "payment_required" | "payment_invalid" | "payment_verification_failed" | "quota_exceeded" | "admin_not_configured" | "admin_unauthorized" | "missing" | "malformed" | "unknown" | "revoked" | "expired" | "insufficient_scope" | "discovery_database_unavailable" | "VALIDATION_ERROR" | "UNSUPPORTED_PARAMETER" | "INVALID_NETWORK" | "STALE_DATA" | "INVALID_PRICE" | "INTERNAL_ERROR" | "DB_POOL_EXHAUSTED" | "DB_QUERY_TIMEOUT";
         Error: {
             /** @description Human-readable error message. Do not branch on it. */
             error: string;
@@ -1220,7 +1235,8 @@ export interface components {
             vwap5m?: number | string;
             vwap1h?: number | string;
             vwap24h?: number | string;
-            priceChange24h?: number | string;
+            /** @description 24-hour percentage change vs a reference price observed 24 to 26 hours ago, or null when no price was observed in that range. */
+            priceChange24h?: (number | string) | null;
             /** Format: date-time */
             lastUpdated?: string;
             sources?: number;
@@ -1400,7 +1416,8 @@ export interface components {
             network: "testnet" | "mainnet";
             twap: number | string;
             windowMinutes: number;
-            sampleIntervalSeconds: number;
+            /** @description Requested fixed sampling interval in seconds, or null when using continuous event-time weighting. */
+            sampleIntervalSeconds: number | null;
             /** Format: date-time */
             startTime: string;
             /** Format: date-time */
@@ -1862,18 +1879,33 @@ export interface components {
             network: "testnet" | "mainnet";
             /** @enum {string} */
             window: "5m" | "15m" | "1h" | "24h" | "7d" | "30d";
+            /** @description Asset code every series is priced in */
+            quote: string;
+            /**
+             * @description Pearson coefficient on bucket-to-bucket simple returns of the bucket close
+             * @enum {string}
+             */
+            method: "pearson_simple_returns";
+            /** @description Bucket width used for the series (60 up to 1h, 300 up to 24h, 3600 up to 7d, 14400 beyond) */
+            bucketSeconds: number;
             /** Format: date-time */
             startTime: string;
             /** Format: date-time */
             endTime: string;
             assets: string[];
+            /** @description Requested assets with no watched pair against the quote */
+            unquotedAssets: string[];
+            /** @description Requested assets whose code matches more than one pair against the quote, with those pair keys. They are refused rather than pooled. */
+            ambiguousAssets: {
+                [key: string]: string[];
+            };
             /** @description Symmetric correlation matrix keyed by asset pair */
             matrix: {
                 [key: string]: {
                     [key: string]: number | null;
                 };
             };
-            /** @description Overlapping sample count per pair */
+            /** @description Number of returns over shared intervals per pair */
             sampleCounts: {
                 [key: string]: {
                     [key: string]: number;
@@ -1884,10 +1916,15 @@ export interface components {
         CorrelationCell: {
             assetA: string;
             assetB: string;
-            /** @description Pearson correlation coefficient between -1 and 1, or null if insufficient */
+            /** @description Pearson correlation coefficient of returns between -1 and 1, or null when it cannot be computed */
             coefficient: number | null;
             /** @enum {string} */
-            status: "computed" | "insufficient";
+            status: "computed" | "insufficient" | "zero_variance";
+            /**
+             * @description Why the coefficient is null; null when computed
+             * @enum {string|null}
+             */
+            reason: "ambiguous_asset" | "no_quote_pair" | "no_data_in_window" | "insufficient_overlap" | "zero_variance" | null;
             sampleCount: number;
             provenance: {
                 sampleCount: number;
@@ -1965,6 +2002,13 @@ export interface components {
         WebhookCreatedResponse: {
             id: string;
             secret: string;
+            assetA: string;
+            assetB: string;
+            /** @enum {string} */
+            network: "testnet" | "mainnet";
+            threshold: number;
+            /** @enum {string} */
+            direction: "above" | "below";
         };
         UsageResponse: {
             keyId: string;
@@ -2700,13 +2744,24 @@ export interface operations {
                         asset: string;
                         currency: string;
                         priceInFiat: number;
+                        /** @description Price of one unit of the asset in USD, taken from the named dollar pair (`pair`) in the correct direction, or 1.0 for a dollar stablecoin at its peg. Never a hard-coded fallback. */
                         baseUsdPrice: number;
                         fiatPerUsd: number;
+                        /** @description The dollar-stablecoin pair the USD leg was priced from (e.g. XLM/USDC), or null when the asset is itself a dollar stablecoin. */
+                        pair: string | null;
+                        /**
+                         * Format: date-time
+                         * @description Timestamp of the newest price point used for the USD leg, or null for a dollar stablecoin at its peg (the peg is a convention, not an observation).
+                         */
+                        priceTimestamp: string | null;
+                        /** @description Age in seconds of the price used for the USD leg. */
+                        priceAgeSeconds: number | null;
                         crossLegs: {
                             from?: string;
                             to?: string;
                             rate?: number;
                             source?: string;
+                            pair?: string | null;
                             /** Format: date-time */
                             asOf?: string;
                         }[];
@@ -2729,7 +2784,21 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description No dollar price exists for the asset (code `unknown_pair`): Lens has no watched pair for it against a dollar stablecoin. No price is returned. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             429: components["responses"]["TooManyRequests"];
+            /** @description The price database failed (code `upstream_unavailable`). No price is returned. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getPriceHistory: {
@@ -2865,8 +2934,13 @@ export interface operations {
                 cursor?: components["parameters"]["CursorQuery"];
                 /** @description Page size. Out-of-range values are clamped into [1, 5000]. */
                 limit?: number;
+                /** @description Decimal formatting. Set to `string` for exact decimal strings. */
+                decimals?: "number" | "string";
             };
-            header?: never;
+            header?: {
+                /** @description Formatting for decimal quantities (prices, volumes, reserves). Set to `string` to serialize high-precision `Decimal(36,18)` quantities as exact strings, preventing IEEE-754 floating-point precision loss. Defaults to `number`. Can also be negotiated via `Accept: application/json; decimals=strings` or query parameter `?decimals=strings`. */
+                "X-Decimal-Format"?: components["parameters"]["DecimalFormatHeader"];
+            };
             path: {
                 /** @example XLM */
                 assetA: string;
@@ -2894,11 +2968,11 @@ export interface operations {
                         candles: {
                             /** Format: date-time */
                             time?: string;
-                            open?: number;
-                            high?: number;
-                            low?: number;
-                            close?: number;
-                            volume?: number;
+                            open?: number | string;
+                            high?: number | string;
+                            low?: number | string;
+                            close?: number | string;
+                            volume?: number | string;
                         }[];
                         nextCursor: string | null;
                         hasMore: boolean;
@@ -2936,8 +3010,13 @@ export interface operations {
                 limit?: number;
                 /** @description Stellar network to answer for — `testnet` or `mainnet`. Defaults to this instance's configured `STELLAR_NETWORK`. An unrecognised value is rejected with 400. DB-backed reads are currently served from whichever network this instance indexes, even when another is requested. */
                 network?: components["parameters"]["NetworkQuery"];
+                /** @description Decimal formatting. Set to `string` for exact decimal strings. */
+                decimals?: "number" | "string";
             };
-            header?: never;
+            header?: {
+                /** @description Formatting for decimal quantities (prices, volumes, reserves). Set to `string` to serialize high-precision `Decimal(36,18)` quantities as exact strings, preventing IEEE-754 floating-point precision loss. Defaults to `number`. Can also be negotiated via `Accept: application/json; decimals=strings` or query parameter `?decimals=strings`. */
+                "X-Decimal-Format"?: components["parameters"]["DecimalFormatHeader"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2970,8 +3049,8 @@ export interface operations {
                         points: {
                             /** Format: date-time */
                             ts?: string;
-                            price?: number;
-                            volume?: number;
+                            price?: number | string;
+                            volume?: number | string;
                         }[];
                         nextCursor: string | null;
                         hasMore: boolean;
@@ -3246,7 +3325,7 @@ export interface operations {
             query?: {
                 /** @description Lookback window in minutes. */
                 window?: number;
-                /** @description Sampling grid width in seconds. */
+                /** @description Optional fixed sampling grid width in seconds (omit for continuous event-time weighting). */
                 sampleInterval?: number;
                 method?: "iqr" | "modified_zscore";
                 /** @description Max age in seconds before the price is marked stale (overrides default staleness bound). */
@@ -4034,10 +4113,15 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description Comma-separated or repeated asset codes (at least two)
-                 * @example XLM,USDC
+                 * @description Comma-separated or repeated asset codes, at least two and at most ten. Must not include the quote asset.
+                 * @example XLM,EURC
                  */
                 assets: string | string[];
+                /**
+                 * @description Asset code every requested asset is priced in. Defaults to USDC. Must not be one of the requested assets.
+                 * @example USDC
+                 */
+                quote?: string;
                 /** @description Lookback window (5m, 15m, 1h, 24h, 7d, 30d). Defaults to 24h. */
                 window?: "5m" | "15m" | "1h" | "24h" | "7d" | "30d";
                 /** @description Stellar network to answer for — `testnet` or `mainnet`. Defaults to this instance's configured `STELLAR_NETWORK`. An unrecognised value is rejected with 400. DB-backed reads are currently served from whichever network this instance indexes, even when another is requested. */
@@ -4058,12 +4142,14 @@ export interface operations {
                     "application/json": components["schemas"]["CorrelationResponse"];
                 };
             };
-            /** @description Missing or invalid parameters */
+            /** @description Missing or invalid parameters, more than ten assets, or the quote asset listed in assets (invalid_parameter) */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
             429: components["responses"]["TooManyRequests"];
             /** @description Correlation computation failed */
@@ -4193,6 +4279,13 @@ export interface operations {
             };
             /** @description Invalid webhook definition */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Pair not watched */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

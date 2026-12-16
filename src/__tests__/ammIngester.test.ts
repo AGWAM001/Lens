@@ -5,7 +5,11 @@ vi.mock('../db', () => ({
       create: vi.fn(),
     },
   },
-  upsertPricePoints: vi.fn(),
+  upsertPricePoints: vi.fn().mockImplementation((points: any[]) => ({
+    inserted: points,
+    duplicate: [],
+    quarantined: [],
+  })),
   getIndexerState: vi.fn(),
   setIndexerCursor: vi.fn(),
 }))
@@ -15,6 +19,7 @@ vi.mock('../webhookDispatcher', () => ({
 }))
 
 // ── Imports ──────────────────────────────────────────────────────────────────
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { snapshotPool, ingestPoolTrades } from '../ingest/venues/amm'
 import { prisma, upsertPricePoints, getIndexerState, setIndexerCursor } from '../db'
 import { dispatchPriceUpdate } from '../webhookDispatcher'
@@ -62,7 +67,11 @@ describe('AMM Ingester', () => {
       const createSnapshot = vi.fn()
       vi.doMock('../db', () => ({
         prisma: { poolSnapshot: { create: createSnapshot } },
-        upsertPricePoints: vi.fn(),
+        upsertPricePoints: vi.fn().mockImplementation((points: any[]) => ({
+          inserted: points,
+          duplicate: [],
+          quarantined: [],
+        })),
         getIndexerCursor: vi.fn(),
         setIndexerCursor: vi.fn(),
       }))
