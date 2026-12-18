@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lens-py"
+version = "0.1.0"
+description = "Python client for the Lens Stellar price indexer API"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [
+    { name = "Lens contributors" },
+]
+keywords = ["stellar", "lens", "dex", "amm", "sdex", "price", "oracle", "api-client"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Divinity-Labs/Lens"
+Repository = "https://github.com/Divinity-Labs/Lens"
+Issues = "https://github.com/Divinity-Labs/Lens/issues"
+
+[tool.setuptools.packages.find]
+include = ["lens_client*"]
+
+[tool.setuptools.package-data]
+lens_client = ["py.typed"]
