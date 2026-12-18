@@ -22,7 +22,7 @@ worker, ingester or scheduler process:
 | WebSocket server | `graphql-transport-ws` subscriptions on `/graphql`; local fan-out plus cross-instance fan-out over Redis pub/sub | `src/ws/fanout.ts`, `src/ws/` |
 | Venue ingesters | One infinite poll loop per (venue × enabled network) for **SDEX**, **Horizon AMM**, **Soroswap**, **Aquarius** | registry `src/ingest/venues/index.ts`, started in `main()` (`src/index.ts`) via `startVenueAdapter` (`src/ingest/venues/runner.ts`) |
 | Snapshot ingester | Appends one `price_snapshots` row per active pair at every minute boundary, per network | `src/ingest/snapshot.ts` |
-| BullMQ workers | `aggregate-refresh` (one queue/worker per network), `snapshot-retention` (hourly), `price_points` partition maintenance (hourly) — **in the same process** | `src/jobs/aggregateRefresh.ts`, `src/jobs/snapshotRetention.ts`, `src/jobs/pricePointsPartitionJob.ts` |
+| BullMQ workers | `aggregate-refresh` (one queue/worker per network), `snapshot-retention` (hourly), `oracle-retention` (hourly), `price_points` partition maintenance (hourly) — **in the same process** | `src/jobs/aggregateRefresh.ts`, `src/jobs/snapshotRetention.ts`, `src/jobs/oracleRetention.ts`, `src/jobs/pricePointsPartitionJob.ts` |
 | Webhook dispatcher | Threshold alerts, delivered inline after each ingested price write | `src/webhookDispatcher.ts`, `src/alerts/delivery.ts` |
 | Schema migration | `prisma migrate deploy` runs **at every boot, before the API listens** — committed migrations only, never a diff of the live schema (#233). On a database that predates the migration history the baseline is recorded as applied first, without running it | `applyMigrations()` in `src/db/migrate.ts`, called from `main()` (`src/index.ts`) — doc: [`docs/database-migrations.md`](database-migrations.md) |
 | Middleware | Network selector, API-key auth, per-key/IP rate limits, the per-instance global request ceiling (`GLOBAL_RATE_LIMIT_MAX`, sheds with 503), x402 payment gate, cache policy, HTTP metrics | `src/app.ts` registration order |
@@ -43,11 +43,14 @@ worker, ingester or scheduler process:
    `aggregate refresh worker skipped (redis unavailable)`. **No fallback is installed for this one.**
 8. Snapshot retention: prune once, then schedule hourly — on Redis failure warn
    `falling back to an in-process hourly prune` and install an in-process `setInterval`.
-9. Price-points partition maintenance: same pattern, same in-process hourly fallback.
-10. Ingesters started per network through `restartIngester`: a crash is logged
+9. Oracle comparison retention (`oracle_comparisons`): prune once at boot, then
+   schedule hourly — on Redis failure close what was created and fall back to an
+   hourly in-process `setInterval`.
+10. Price-points partition maintenance: same pattern, same in-process hourly fallback.
+11. Ingesters started per network through `restartIngester`: a crash is logged
     (`ingester crashed; restarting in 10s`) and restarted after 10 s, isolated
     per `(venue, network)` — one dying ingester does not affect the others.
-11. `markBootComplete()` — **last**, and only once every ingester above is
+12. `markBootComplete()` — **last**, and only once every ingester above is
     running: until that line `GET /ready` answers 503, keeping a starting
     instance out of the load balancer (`src/index.ts`, `src/health.ts`).
 
