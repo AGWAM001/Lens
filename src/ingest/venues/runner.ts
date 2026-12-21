@@ -71,6 +71,15 @@ export async function writeVenuePricePoints(
   const latest = inserted[inserted.length - 1]
   const { currentPrice } = setLastPrice(venue, network, pair.pairKey, latest.price)
 
+  // Off-chain venues (onChain: false in the registry) must not emit price
+  // updates: an exchange quote is not the pair's on-chain price (#848).
+  const { registeredVenues, isOnChainVenue } = await import('./registry')
+  const registration = registeredVenues.find((reg) => reg.adapter.name === venue)
+  const onChain = registration
+    ? registration.onChain ?? isOnChainVenue(registration.adapter)
+    : true
+  if (!onChain) return
+
   publishPriceUpdate({
     pair: pair.pairKey,
     price: currentPrice,

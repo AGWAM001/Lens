@@ -88,6 +88,8 @@ npx @modelcontextprotocol/inspector npm run mcp:server
 | Coinbase | `coinbase_cex` | Order Book | Coinbase Exchange centralized spot exchange (public ticker, no API key); off unless enabled per network |
 <!-- VENUES:END -->
 
+Coinbase prices Circle USDC from Coinbase's USD order book.
+
 ## Endpoints
 
 ### REST
