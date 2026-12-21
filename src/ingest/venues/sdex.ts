@@ -8,6 +8,7 @@ import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { sdexVenueDescription } from './descriptions'
 import {
   getLastPrice,
   resetLastPrice,
@@ -196,18 +197,16 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
 }
 
 export const sdexAdapter: VenueAdapter<WatchedPair, SdexRawTrades> = {
-  name: 'SDEX',
-  kind: 'orderbook',
-  source: 'SDEX',
+  name: sdexVenueDescription.name,
+  kind: sdexVenueDescription.kind,
+  source: sdexVenueDescription.source,
   onChain: true,
   sourceTimeCapability: { status: 'provided', semantic: 'ledger_close' },
   classification: 'primary',
   type: 'Order Book',
   description: "Stellar's Classic Order Book (SDEX)",
 
-  isEnabled(_network: NetworkName): boolean {
-    return true
-  },
+  isEnabled: sdexVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs

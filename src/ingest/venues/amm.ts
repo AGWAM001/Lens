@@ -6,6 +6,7 @@ import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { ammVenueDescription } from './descriptions'
 import { fetchHorizonJson, HorizonRateLimitError } from './horizon'
 import {
   getLastPrice,
@@ -338,18 +339,16 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
 }
 
 export const ammAdapter: VenueAdapter<any, any> = {
-  name: 'AMM',
-  kind: 'amm',
-  source: 'AMM',
+  name: ammVenueDescription.name,
+  kind: ammVenueDescription.kind,
+  source: ammVenueDescription.source,
   onChain: true,
   sourceTimeCapability: { status: 'provided', semantic: 'ledger_close' },
   classification: 'primary',
   type: 'Liquidity Pool',
   description: 'Stellar native AMM liquidity pools (Horizon)',
 
-  isEnabled(_network: NetworkName): boolean {
-    return true
-  },
+  isEnabled: ammVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs

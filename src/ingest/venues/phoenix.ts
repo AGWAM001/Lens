@@ -42,6 +42,7 @@ import { getNetworkConfig, activeNetwork, type NetworkName } from '../../config'
 import { getRpcServer } from '../../network/clients'
 import type { AssetId, WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { phoenixVenueDescription } from './descriptions'
 import {
   getLastPrice,
   resetLastPrice,
@@ -532,17 +533,16 @@ export async function ingestPhoenixPair(
 // ── Adapter ───────────────────────────────────────────────────────────────────
 
 export const phoenixAdapter: VenueAdapter<PhoenixPool, PhoenixReserves> = {
-  name: 'Phoenix',
+  name: phoenixVenueDescription.name,
+  kind: phoenixVenueDescription.kind,
   type: 'Liquidity Pool',
   description: 'Phoenix AMM pools on Soroban',
-  source: 'phoenix_amm',
+  source: phoenixVenueDescription.source,
   onChain: true,
   sourceTimeCapability: { status: 'unavailable' },
   classification: 'primary',
 
-  isEnabled(network: NetworkName): boolean {
-    return getNetworkConfig(network).phoenix?.enabled ?? false
-  },
+  isEnabled: phoenixVenueDescription.isEnabled,
 
   getPollIntervalMs(network: NetworkName): number {
     return getNetworkConfig(network).phoenix.pollIntervalMs

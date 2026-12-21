@@ -12,6 +12,7 @@ import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../..
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { aquariusVenueDescription } from './descriptions'
 import {
   getLastPrice,
   resetLastPrice,
@@ -43,7 +44,7 @@ export interface AquariusListResponse {
 }
 
 /** `price_points.source` for Aquarius, and its key in the source-failure record. */
-export const AQUARIUS_SOURCE = 'aquarius_amm'
+export const AQUARIUS_SOURCE = aquariusVenueDescription.source
 
 /**
  * Fetch Aquarius pools for a pair (#329).
@@ -156,8 +157,8 @@ export async function ingestAquariusPair(
 }
 
 export const aquariusAdapter: VenueAdapter<AquariusPool[], AquariusPool[]> = {
-  name: 'Aquarius',
-  kind: 'amm',
+  name: aquariusVenueDescription.name,
+  kind: aquariusVenueDescription.kind,
   source: AQUARIUS_SOURCE,
   onChain: true,
   sourceTimeCapability: { status: 'unavailable' },
@@ -165,9 +166,7 @@ export const aquariusAdapter: VenueAdapter<AquariusPool[], AquariusPool[]> = {
   type: 'Liquidity Pool',
   description: 'Aquarius AMM liquidity pools',
 
-  isEnabled(network: NetworkName): boolean {
-    return getNetworkConfig(network).aquarius?.enabled ?? false
-  },
+  isEnabled: aquariusVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs
