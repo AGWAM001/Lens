@@ -284,6 +284,7 @@ describe('FanOutClient per-pair subscription', () => {
 
 describe('FanOutManager multi-pair subscriptions (#658)', () => {
   beforeEach(() => {
+    fanOutManager.resetForTesting()
     vi.clearAllMocks()
     metricLabelValues.length = 0
   })

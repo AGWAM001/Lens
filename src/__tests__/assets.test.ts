@@ -595,7 +595,8 @@ describe('GET /assets/:code', () => {
 
   it('returns 400 for a malformed issuer in the path and does not echo a long value', async () => {
     const app = await buildApp()
-    const longBadIssuer = `G${'A'.repeat(200)}`
+    // Longer than an account id (56), shorter than Fastify's 100-char param cap.
+    const longBadIssuer = `G${'A'.repeat(70)}`
     const res = await app.inject({
       method: 'GET',
       url: `/assets/USDC:${longBadIssuer}`,

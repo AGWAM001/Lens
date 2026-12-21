@@ -62,8 +62,11 @@ function configureNetwork(network: 'testnet' | 'mainnet', decimals: number, base
 }
 
 function operationOf(tx: any) {
-  const op = tx.operations[0]
-  const invoke = op.func.invokeContract()
+  const env = xdr.TransactionEnvelope.fromXDR(tx.toXDR(), 'base64')
+  const rawTx = env.switch() === xdr.EnvelopeType.envelopeTypeTx() ? env.v1().tx() : null
+  const op = rawTx?.operations()[0]
+  const invoke = op?.body().invokeHostFunctionOp().hostFunction().invokeContract()
+  if (!invoke) throw new Error('transaction has no invokeContract operation')
   return {
     name: invoke.functionName().toString(),
     args: invoke.args(),
