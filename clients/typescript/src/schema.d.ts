@@ -1414,7 +1414,7 @@ export interface components {
             pairKey: string;
             /** @enum {string} */
             network: "testnet" | "mainnet";
-            twap: number | string;
+            twap: (number | string) | null;
             windowMinutes: number;
             /** @description Requested fixed sampling interval in seconds, or null when using continuous event-time weighting. */
             sampleIntervalSeconds: number | null;
@@ -1435,7 +1435,7 @@ export interface components {
             inputCount: number;
             /** @description Configured staleness threshold in seconds for this response. */
             stalenessThresholdSeconds: number;
-            /** @description True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds. */
+            /** @description True when there is no usable price, only a carry-in observation, or the newest input reaches the staleness threshold. */
             stale: boolean;
             incomplete?: boolean;
             gaps?: components["schemas"]["DataGap"][];

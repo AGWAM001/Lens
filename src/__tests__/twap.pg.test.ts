@@ -83,7 +83,8 @@ describe.skipIf(!runDbTests)('TWAP query against Postgres', () => {
     await insertPrice('8.5', 60 + 181) // one minute past the 180-minute cap
 
     const empty = await computeTWAP(PAIR, 60, { network: NETWORK })
-    expect(empty.twap).toBe(0)
+    expect(empty.twap).toBeNull()
+    expect(empty.stale).toBe(true)
     expect(empty.sampleCount).toBe(0)
     expect(empty.inputCount).toBe(0)
     expect(empty.newestInputObservedAt).toBeNull()
@@ -91,7 +92,7 @@ describe.skipIf(!runDbTests)('TWAP query against Postgres', () => {
     // The same quiet window with a price just inside the cap: that price is the TWAP.
     await insertPrice('9', 60 + 179)
     const carried = await computeTWAP(PAIR, 60, { network: NETWORK, decimalFormat: 'string' })
-    expect(Number(carried.twap)).toBe(9)
+    expect(carried.twap).toBe('9')
     expect(carried.sampleCount).toBe(1)
     expect(carried.stale).toBe(true)
   })

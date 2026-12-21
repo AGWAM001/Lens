@@ -330,6 +330,19 @@ describe('GET /price/twap/:assetA/:assetB network scoping', () => {
     mockQuery.mockResolvedValue({ rows: [] })
   })
 
+  it('returns a null stale TWAP in both decimal formats for an empty window', async () => {
+    const app = await buildApp()
+    try {
+      for (const query of ['', '?decimalFormat=string']) {
+        const res = await app.inject({ method: 'GET', url: `/price/twap/XLM/USDC${query}` })
+        expect(res.statusCode).toBe(200)
+        expect(res.json()).toMatchObject({ twap: null, stale: true, sampleCount: 0, inputCount: 0, newestInputObservedAt: null })
+      }
+    } finally {
+      await app.close()
+    }
+  })
+
   it('filters on network, passes it to query, and echoes network in response', async () => {
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: '/price/twap/XLM/USDC?network=mainnet' })

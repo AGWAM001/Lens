@@ -4298,6 +4298,7 @@ components:
           oneOf:
             - type: number
             - type: string
+          nullable: true
         windowMinutes:
           type: integer
         sampleIntervalSeconds:
@@ -4330,7 +4331,7 @@ components:
           description: Configured staleness threshold in seconds for this response.
         stale:
           type: boolean
-          description: True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds.
+          description: True when there is no usable price, only a carry-in observation, or the newest input reaches the staleness threshold.
         incomplete:
           type: boolean
         gaps:
