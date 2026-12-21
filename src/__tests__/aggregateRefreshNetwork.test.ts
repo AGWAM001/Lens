@@ -109,8 +109,14 @@ describe('aggregateRefresh runs once per enabled network', () => {
     expect(queueNames).toEqual(['testnet:aggregate-refresh', 'mainnet:aggregate-refresh'])
     expect(workers.map(w => w.name)).toEqual(['testnet:aggregate-refresh', 'mainnet:aggregate-refresh'])
     // #696: one attempt, pinned on the queue — a failed run is stored as
-    // failed, not retried forever.
-    expect(queueOptions.map(o => o?.defaultJobOptions)).toEqual([{ attempts: 1 }, { attempts: 1 }])
+    // failed, not retried forever. #695: finished jobs are trimmed to the
+    // most recent 100 per queue instead of being kept in Redis forever.
+    const expectedJobOptions = {
+      attempts: 1,
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 100 },
+    }
+    expect(queueOptions.map(o => o?.defaultJobOptions)).toEqual([expectedJobOptions, expectedJobOptions])
   })
 
   it('schedules that network’s pairs, not the active network’s', async () => {

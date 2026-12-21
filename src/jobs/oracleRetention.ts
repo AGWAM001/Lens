@@ -1,4 +1,5 @@
 import { Queue, Worker } from 'bullmq'
+import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 // Retention is deliberate long work: longRunningDb runs each statement with
 // DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS (default: no limit) instead of the
 // pool-wide DB_STATEMENT_TIMEOUT_MS that guards request traffic.
@@ -111,12 +112,11 @@ export async function pruneAllNetworksOracleComparisons(
 }
 
 export function createOracleRetentionQueue() {
-  // One attempt, pinned: BullMQ's default is already 1, but a failed hourly
-  // run must be stored as failed, not retried forever — the next repeat
-  // fires on schedule. See src/jobs/jobMetrics.ts.
+  // DEFAULT_JOB_OPTIONS: one pinned attempt, and finished jobs
+  // trimmed to a bounded recent count (#695). See ./jobOptions.ts.
   return new Queue(QUEUE_NAME, {
     connection: redisConnection(),
-    defaultJobOptions: { attempts: 1 },
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
   })
 }
 

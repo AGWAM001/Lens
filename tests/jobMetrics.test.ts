@@ -211,7 +211,13 @@ describe('snapshot retention worker (#696)', () => {
     createSnapshotRetentionQueue()
 
     expect(queueOptions).toHaveLength(1)
-    expect(queueOptions[0]?.defaultJobOptions).toEqual({ attempts: 1 })
+    // #695: finished jobs are also trimmed to the most recent 100 per
+    // queue instead of being kept in Redis forever.
+    expect(queueOptions[0]?.defaultJobOptions).toEqual({
+      attempts: 1,
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 100 },
+    })
   })
 
   it('rejects when the prune throws, so BullMQ stores the run as failed, and counts the failure', async () => {
