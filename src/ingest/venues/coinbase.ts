@@ -191,7 +191,7 @@ export async function ingestCoinbasePair(
   const points = deriveCoinbasePricePoints(ticker, pair, network)
   if (points.length === 0) return
 
-  await writeVenuePricePoints(COINBASE_VENUE_NAME, points, pair, network, signal)
+  await writeVenuePricePoints(COINBASE_VENUE_NAME, points, pair, network, signal, false)
 }
 
 export const coinbaseAdapter: VenueAdapter<CoinbaseProduct, CoinbaseTicker> = {
@@ -232,7 +232,7 @@ export const coinbaseAdapter: VenueAdapter<CoinbaseProduct, CoinbaseTicker> = {
   },
 
   async write(points: VenuePricePoint[], _target: CoinbaseProduct, pair: WatchedPair, network: NetworkName): Promise<void> {
-    await writeVenuePricePoints(COINBASE_VENUE_NAME, points, pair, network)
+    await writeVenuePricePoints(COINBASE_VENUE_NAME, points, pair, network, undefined, false)
   },
 
   async ingestPair(pair: WatchedPair, network: NetworkName, signal?: AbortSignal): Promise<void> {
