@@ -86,6 +86,8 @@ export interface CachePolicyOptions {
  * cannot inherit `no-store` by accident (see tests/cachePolicy.test.ts).
  */
 export const DELIBERATELY_NO_STORE_GET_ROUTES: readonly string[] = [
+  '/live', // liveness probe must not be cached
+  '/ready', // readiness probe must not be cached
   '/usage/me', // per-caller quota
   '/usage', // alias of /usage/me
   '/graphql', // per-query; GraphQL responses are not cache keys by URL
@@ -130,8 +132,6 @@ export function cachePolicyFor(
   switch (routePath) {
     // Health/monitoring — fresh by design.
     case '/status':
-    case '/live':
-    case '/ready':
       policy = 'public, max-age=15'
       break
 

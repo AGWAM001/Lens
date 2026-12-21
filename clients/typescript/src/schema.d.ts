@@ -2282,7 +2282,7 @@ export interface components {
     };
     requestBodies: never;
     headers: {
-        /** @description Per-route cache policy (see "Cache policy" in the API description). Every route sends a deliberate `Cache-Control`: health probes `public, max-age=15`; live prices and order books `public, max-age=30`; aggregates `public, max-age=60`; slower-moving views `public, max-age=120`; `/pairs`, `/pools`, `/benchmark/*` and `/venues/registry` `public, max-age=300`; discovery, payment documents and asset metadata `public, max-age=3600`; closed candle windows `public, max-age=3600, stale-while-revalidate=86400`; per-caller, operator, `/graphql`, `/metrics`, `/ws` and error responses `no-store`. */
+        /** @description Per-route cache policy (see "Cache policy" in the API description). Every route sends a deliberate `Cache-Control`: `/status` `public, max-age=15`; live prices and order books `public, max-age=30`; aggregates `public, max-age=60`; slower-moving views `public, max-age=120`; `/pairs`, `/pools`, `/benchmark/*` and `/venues/registry` `public, max-age=300`; discovery, payment documents and asset metadata `public, max-age=3600`; closed candle windows `public, max-age=3600, stale-while-revalidate=86400`; per-caller, operator, `/live`, `/ready`, `/graphql`, `/metrics`, `/ws` and error responses `no-store`. */
         CacheControl: string;
     };
     pathItems: never;
