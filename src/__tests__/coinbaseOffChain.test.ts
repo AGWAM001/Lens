@@ -185,8 +185,8 @@ async function fakeQuery(sql: string, params: unknown[] = []) {
       ],
     }
   }
-  if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
-    return { rows: [{ sources: String(new Set(rows.map((r) => r.poolId ?? 'sdex')).size) }] }
+  if (sql.includes('COUNT(DISTINCT source')) {
+    return { rows: [{ sources: String(new Set(rows.map((r) => r.source)).size) }] }
   }
   if (sql.includes('SELECT price::numeric as price, base_volume::numeric as volume')) {
     return { rows: rows.map((r) => ({ price: r.price, volume: r.baseVolume, timestamp: r.timestamp, observed_at: r.timestamp })) }

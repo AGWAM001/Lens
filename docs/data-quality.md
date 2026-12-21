@@ -50,6 +50,8 @@ Venue adapters report network liveness on `/venues/registry`. A venue is marked 
 ### Multi-Venue Liquidity Aggregation
 High confidence requires price observations from at least [`2`](../src/aggregator/vwap.ts#L187) distinct liquidity sources (e.g. SDEX and AMM pools). When only [`1`](../src/aggregator/vwap.ts#L187) source is active, confidence is limited to `'medium'`.
 
+The `sources` field counts distinct **primary venues** observed in the last hour, not pools: two pools on one venue are one source, and a venue whose rows carry no pool id counts as itself. Aggregator venues (Aquarius, DeFindex) never count toward `sources` or confidence — they re-report other venues' liquidity, so counting one alongside the primaries it routes through would manufacture independence that is not there, the same rule net volume uses. The count is scoped to the healthy on-chain venues that feed the aggregated price: a centralized-exchange row cannot raise confidence in a price it did not contribute to, and a venue whose latest fetch failed is not counted until it answers again.
+
 ### Statistical Outlier Rejection Thresholds
 TWAP and VWAP computations apply statistical filtering to reject manipulation spikes:
 - **Minimum Sample Count**: Outlier filtering requires at least [`4`](../src/pricing/twap.ts#L484) sample points.

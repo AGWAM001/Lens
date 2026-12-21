@@ -445,7 +445,7 @@ describe('aggregator/vwap.ts', () => {
         }
 
         // Sources count
-        if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+        if (sql.includes('COUNT(DISTINCT source')) {
           return { rows: [{ sources: String(sources) }] }
         }
 
@@ -675,6 +675,103 @@ describe('aggregator/vwap.ts', () => {
         expect(res.ammVolume24h).toBe(150.25)
         expect(res.volume24h).toBe(600.75)
         expect(res.sources).toBe(3)
+      })
+    })
+
+    describe('sources counts venues, not pools (#649)', () => {
+      /**
+       * A stand-in price_points table for the sources query: rows carry the
+       * source and pool id the real table would, and the fake applies the
+       * statement's own predicates — COUNT(DISTINCT source) over the bound
+       * source list — so the count is computed, not asserted into existence.
+       */
+      function setupSourceRows(rows: Array<{ source: string; poolId?: string }>) {
+        const captured: { sql?: string; params?: unknown[] } = {}
+        mockQuery.mockImplementation(async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('SUM(price::numeric * base_volume::numeric)')) {
+            return { rows: [{ vwap: '0.1' }] }
+          }
+          if (sql.includes('price_24h_ago')) {
+            return { rows: [{ price_24h_ago: '0.1', price_now: '0.1' }] }
+          }
+          if (sql.includes('AVG(spot_price::numeric) AS amm_price')) {
+            return { rows: [{ amm_price: '0.1' }] }
+          }
+          if (sql.includes('MAX(timestamp) as last_trade')) {
+            return {
+              rows: [{
+                last_trade: new Date(Date.now() - 10_000).toISOString(),
+                input_count: String(rows.length),
+              }],
+            }
+          }
+          if (sql.includes('GROUP BY source')) {
+            return { rows: [{ source: 'SDEX', vol: '100' }, { source: 'TOTAL', vol: '100' }] }
+          }
+          if (sql.includes('COUNT(DISTINCT source)')) {
+            captured.sql = sql
+            captured.params = params
+            const allowed = params[2] as string[]
+            const distinct = new Set(rows.filter(r => allowed.includes(r.source)).map(r => r.source))
+            return { rows: [{ sources: String(distinct.size) }] }
+          }
+          throw new Error(`Unexpected query in test: ${sql}`)
+        })
+        return captured
+      }
+
+      it('two pools on one venue count as one source', async () => {
+        const captured = setupSourceRows([
+          { source: 'AMM', poolId: 'pool-1' },
+          { source: 'AMM', poolId: 'pool-2' },
+        ])
+
+        const res = await getAggregatedPrice(PAIR, NETWORK)
+        expect(res.sources).toBe(1)
+        // One venue, however many pools, cannot be high confidence.
+        expect(res.confidence).toBe('medium')
+        expect(captured.sql).toContain('COUNT(DISTINCT source)')
+        expect(captured.sql).not.toContain('pool_id')
+      })
+
+      it('SDEX plus one other venue count as two sources', async () => {
+        setupSourceRows([
+          { source: 'SDEX' },
+          { source: 'AMM', poolId: 'pool-1' },
+        ])
+
+        const res = await getAggregatedPrice(PAIR, NETWORK)
+        expect(res.sources).toBe(2)
+        expect(res.confidence).toBe('high')
+      })
+
+      it('aggregator venues do not count toward sources', async () => {
+        const captured = setupSourceRows([
+          { source: 'SDEX' },
+          { source: 'aquarius_amm', poolId: 'pool-1' },
+          { source: 'defindex_vault' },
+        ])
+
+        const res = await getAggregatedPrice(PAIR, NETWORK)
+        // Aquarius/DeFindex re-report primary liquidity; alongside SDEX they
+        // add no independent source, so confidence cannot be high.
+        expect(res.sources).toBe(1)
+        expect(res.confidence).toBe('medium')
+        const allowed = captured.params?.[2] as string[]
+        expect(allowed).toContain('SDEX')
+        expect(allowed).not.toContain('aquarius_amm')
+        expect(allowed).not.toContain('defindex_vault')
+      })
+
+      it('a failed venue is not counted until it answers again', async () => {
+        recordSourceFailure('AMM', NETWORK, PAIR, new Error('amm down'))
+        setupSourceRows([
+          { source: 'SDEX' },
+          { source: 'AMM', poolId: 'pool-1' },
+        ])
+
+        const res = await getAggregatedPrice(PAIR, NETWORK)
+        expect(res.sources).toBe(1)
       })
     })
   })
