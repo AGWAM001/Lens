@@ -317,6 +317,41 @@ describe('derivePhoenixPricePoints', () => {
     expect(point.eventId).toMatch(/^phoenix-CBHCRSVX/)
   })
 
+  it('derives a stable event id from the pool state and reserves (#633)', () => {
+    const [first] = derivePhoenixPricePoints(xlmUsdcPool, usdcXlmPair as any, 'mainnet')
+    const [second] = derivePhoenixPricePoints({ ...xlmUsdcPool }, usdcXlmPair as any, 'mainnet')
+
+    // The exact id is pinned: neither the wall clock nor a random value can
+    // appear in it.
+    expect(first.eventId).toBe(
+      `phoenix-${XLM_USDC_POOL}-${liveUsdcReserve}-${liveXlmReserve}`
+    )
+    expect(second.eventId).toBe(first.eventId)
+  })
+
+  it('derives a different event id when the reserves differ (#633)', () => {
+    const [before] = derivePhoenixPricePoints(xlmUsdcPool, usdcXlmPair as any, 'mainnet')
+    const [after] = derivePhoenixPricePoints(
+      { ...xlmUsdcPool, reserveA: liveXlmReserve + 1n },
+      usdcXlmPair as any,
+      'mainnet'
+    )
+    expect(after.eventId).not.toBe(before.eventId)
+  })
+
+  it('keeps the same event id when the pool stores the pair in reverse order (#633)', () => {
+    const [forward] = derivePhoenixPricePoints(xlmUsdcPool, usdcXlmPair as any, 'mainnet')
+    const flipped: PhoenixReserves = {
+      ...xlmUsdcPool,
+      tokenAAddress: USDC_SAC,
+      tokenBAddress: XLM_SAC,
+      reserveA: liveUsdcReserve,
+      reserveB: liveXlmReserve,
+    }
+    const [backward] = derivePhoenixPricePoints(flipped, usdcXlmPair as any, 'mainnet')
+    expect(backward.eventId).toBe(forward.eventId)
+  })
+
   it('always quotes assetB per unit of assetA, whichever order the pool stores', () => {
     // USDC/XLM: one USDC buys ~5.58 XLM. Inverting the pool's token order (with
     // its reserves) must not invert the answer, or the same pool would produce

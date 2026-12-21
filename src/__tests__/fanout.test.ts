@@ -281,3 +281,77 @@ describe('FanOutClient per-pair subscription', () => {
     fanOutManager.register('ETH/USDC', mockSocket)
   })
 })
+
+describe('FanOutManager multi-pair subscriptions (#658)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    metricLabelValues.length = 0
+  })
+
+  afterEach(async () => {
+    await fanOutManager.destroy()
+  })
+
+  it('registers one client under several pairs and cleans up every entry on unregister', () => {
+    const socket = { id: 'multi-1', send: vi.fn(), close: vi.fn() }
+    const unsubscribe = fanOutManager.register(['XLM/USDC', 'ETH/USDC'], socket, 'testnet')
+
+    expect(fanOutManager.getClientCount()).toBe(1)
+    expect(fanOutManager.getPairClientCount('XLM/USDC')).toBe(1)
+    expect(fanOutManager.getPairClientCount('ETH/USDC')).toBe(1)
+    expect(fanOutManager.hasPairClient('XLM/USDC', 'multi-1')).toBe(true)
+    expect(fanOutManager.hasPairClient('ETH/USDC', 'multi-1')).toBe(true)
+    expect(fanOutManager.getClientPairs('multi-1')).toEqual(['ETH/USDC', 'XLM/USDC'])
+
+    unsubscribe()
+
+    expect(fanOutManager.getClientCount()).toBe(0)
+    expect(fanOutManager.getPairClientCount('XLM/USDC')).toBe(0)
+    expect(fanOutManager.getPairClientCount('ETH/USDC')).toBe(0)
+    expect(fanOutManager.hasPairClient('XLM/USDC', 'multi-1')).toBe(false)
+    expect(fanOutManager.hasPairClient('ETH/USDC', 'multi-1')).toBe(false)
+    expect(fanOutManager.getClientPairs('multi-1')).toEqual([])
+  })
+
+  it('delivers each event only to clients subscribed to that pair, plus wildcard clients', () => {
+    const pairA = { id: 'pair-a', send: vi.fn(), close: vi.fn() }
+    const pairB = { id: 'pair-b', send: vi.fn(), close: vi.fn() }
+    const wildcard = { id: 'wild', send: vi.fn(), close: vi.fn() }
+
+    fanOutManager.register(['XLM/USDC'], pairA, 'testnet')
+    fanOutManager.register(['ETH/USDC'], pairB, 'testnet')
+    fanOutManager.register('*', wildcard, 'testnet')
+
+    ;(fanOutManager as any).broadcastToLocalClients({
+      pair: 'XLM/USDC',
+      price: 1.25,
+      ts: new Date().toISOString(),
+      network: 'testnet',
+    })
+
+    expect(pairA.send).toHaveBeenCalledTimes(1)
+    expect(pairB.send).not.toHaveBeenCalled()
+    expect(wildcard.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches a wildcard client to selected pairs via subscribe and removes them via unsubscribe', () => {
+    const socket = { id: 'sub-1', send: vi.fn(), close: vi.fn() }
+    fanOutManager.register('*', socket, 'testnet')
+
+    expect(fanOutManager.getClientPairs('sub-1')).toEqual(['*'])
+    expect(fanOutManager.getPairClientCount('*')).toBe(1)
+
+    expect(fanOutManager.subscribe('sub-1', 'XLM/USDC')).toBe(true)
+    expect(fanOutManager.getClientPairs('sub-1')).toEqual(['XLM/USDC'])
+    expect(fanOutManager.hasPairClient('*', 'sub-1')).toBe(false)
+    expect(fanOutManager.getPairClientCount('*')).toBe(0)
+    expect(fanOutManager.hasPairClient('XLM/USDC', 'sub-1')).toBe(true)
+
+    expect(fanOutManager.subscribe('sub-1', 'ETH/USDC')).toBe(true)
+    expect(fanOutManager.getClientPairs('sub-1')).toEqual(['ETH/USDC', 'XLM/USDC'])
+
+    expect(fanOutManager.unsubscribe('sub-1', 'XLM/USDC')).toBe(true)
+    expect(fanOutManager.hasPairClient('XLM/USDC', 'sub-1')).toBe(false)
+    expect(fanOutManager.getClientPairs('sub-1')).toEqual(['ETH/USDC'])
+  })
+})
