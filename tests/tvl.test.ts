@@ -154,6 +154,27 @@ describe('GET /tvl (Issue #284)', () => {
     vi.restoreAllMocks()
   })
 
+  it('rejects invalid history and window values with 400 without querying the database', async () => {
+    const querySpy = vi.spyOn(pgPool, 'query')
+    const badUrls = [
+      '/tvl?network=testnet&history=true&window=abc',
+      '/tvl?network=testnet&history=true&window=0',
+      '/tvl?network=testnet&history=true&window=-5',
+      '/tvl?network=testnet&history=true&window=8761',
+      '/tvl?network=testnet&history=yes',
+    ]
+    try {
+      for (const url of badUrls) {
+        const res = await app.inject({ method: 'GET', url })
+        expect(res.statusCode, url).toBe(400)
+        expect(res.json().error, url).toBeDefined()
+      }
+      expect(querySpy).not.toHaveBeenCalled()
+    } finally {
+      querySpy.mockRestore()
+    }
+  })
+
   it('supports historical series with ?history=true', async () => {
     const originalQuery = pgPool.query
 

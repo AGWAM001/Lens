@@ -13,6 +13,7 @@ import {
   markGapsPermanent,
 } from './gaps'
 import type { BackfillResult } from './types'
+import { fetchHorizonJson } from '../ingest/venues/horizon'
 import { createLogger } from '../logger'
 
 const log = createLogger('backfill')
@@ -114,22 +115,48 @@ export async function backfill(options: BackfillOptions): Promise<BackfillResult
   }
 
   // 2. Fetch history for supported source
-  let pointsIngested = 0
+  let outcome: BackfillFetchOutcome
 
   if (source.toUpperCase() === 'SDEX') {
-    pointsIngested = await backfillSdexTrades(pair, start, end, network)
+    outcome = await backfillSdexTrades(pair, start, end, network)
   } else if (source.toUpperCase() === 'AMM') {
-    pointsIngested = await backfillAmmTrades(pair, start, end, network)
+    outcome = await backfillAmmTrades(pair, start, end, network)
+  } else {
+    outcome = { pointsIngested: 0, coveredUntil: end }
   }
 
-  // 3. Update gap records (fully or partially covered)
-  const gapsFilled = await markGapsFilled({
-    network,
-    pair: pair.pairKey,
-    source,
-    start,
-    end,
-  })
+  // 3. Update gap records for the part that was actually covered. A failed
+  // fetch leaves the uncovered part of the gap open.
+  const coveredUntil = outcome.coveredUntil.getTime() > end.getTime() ? end : outcome.coveredUntil
+  let gapsFilled = 0
+  if (coveredUntil.getTime() > start.getTime()) {
+    gapsFilled = await markGapsFilled({
+      network,
+      pair: pair.pairKey,
+      source,
+      start,
+      end: coveredUntil,
+    })
+  }
+
+  if (outcome.error) {
+    const resumeFrom = coveredUntil.getTime() > start.getTime() ? coveredUntil : start
+    const message = `Backfill failed while fetching ${source} trades: ${outcome.error}. Covered ${start.toISOString()} to ${coveredUntil.toISOString()}; resume from ${resumeFrom.toISOString()}.`
+    log.error({ source, pair: pair.pairKey, coveredUntil, error: outcome.error }, message)
+    return {
+      success: false,
+      source,
+      pair: pair.pairKey,
+      network,
+      start,
+      end,
+      pointsIngested: outcome.pointsIngested,
+      gapsFilled,
+      coveredUntil,
+      resumeFrom,
+      message,
+    }
+  }
 
   return {
     success: true,
@@ -138,9 +165,16 @@ export async function backfill(options: BackfillOptions): Promise<BackfillResult
     network,
     start,
     end,
-    pointsIngested,
+    pointsIngested: outcome.pointsIngested,
     gapsFilled,
+    coveredUntil: end,
   }
+}
+
+interface BackfillFetchOutcome {
+  pointsIngested: number
+  coveredUntil: Date
+  error?: string
 }
 
 /**
@@ -152,7 +186,7 @@ async function backfillSdexTrades(
   start: Date,
   end: Date,
   network: NetworkName
-): Promise<number> {
+): Promise<BackfillFetchOutcome> {
   const assetA = toAsset(pair.assetA)
   const assetB = toAsset(pair.assetB)
   const horizon = getHorizonServer(network)
@@ -160,6 +194,8 @@ async function backfillSdexTrades(
   let totalIngested = 0
   let cursor = '0'
   let hasMore = true
+  let coveredUntil = start
+  let failure: string | undefined
 
   // Loop pages of trades until reaching trades past `end`
   while (hasMore) {
@@ -172,8 +208,12 @@ async function backfillSdexTrades(
         .order('asc')
         .call()
 
-      const records = page.records
-      if (!records || records.length === 0) {
+      const records = page?.records
+      if (!Array.isArray(records)) {
+        throw new Error('Horizon trades response is missing records')
+      }
+      if (records.length === 0) {
+        coveredUntil = end
         break
       }
 
@@ -201,17 +241,22 @@ async function backfillSdexTrades(
       const lastRecord = records[records.length - 1]
       cursor = lastRecord.paging_token
 
-      // If the last trade in this page is past `end`, we are done
-      if (new Date(lastRecord.ledger_close_time).getTime() > end.getTime()) {
+      const lastTime = new Date(lastRecord.ledger_close_time)
+      if (lastTime.getTime() > end.getTime()) {
+        coveredUntil = end
         hasMore = false
+      } else if (lastTime.getTime() > coveredUntil.getTime()) {
+        coveredUntil = lastTime
       }
     } catch (err) {
+      failure = err instanceof Error ? err.message : String(err)
       log.error({ err, pair: pair.pairKey }, 'Error paging SDEX trades')
       break
     }
   }
 
-  return totalIngested
+  if (failure) return { pointsIngested: totalIngested, coveredUntil, error: failure }
+  return { pointsIngested: totalIngested, coveredUntil: end }
 }
 
 /**
@@ -223,9 +268,11 @@ async function backfillAmmTrades(
   start: Date,
   end: Date,
   network: NetworkName
-): Promise<number> {
+): Promise<BackfillFetchOutcome> {
   let totalIngested = 0
   const netConfig = getNetworkConfig(network)
+  let coveredUntil = start
+  let failure: string | undefined
 
   try {
     const assetAStr = pair.assetA.issuer ? `${pair.assetA.code}:${pair.assetA.issuer}` : 'native'
@@ -235,75 +282,106 @@ async function backfillAmmTrades(
     params.append('reserves[]', assetAStr)
     params.append('reserves[]', assetBStr)
 
-    const response = await fetch(`${netConfig.horizon.url}/liquidity_pools?${params.toString()}`)
-    const data = (await response.json()) as any
-    const pools = data._embedded?.records ?? []
+    const poolsData = await fetchHorizonJson<any>(
+      `${netConfig.horizon.url}/liquidity_pools?${params.toString()}`,
+      network
+    )
+    if (!Array.isArray(poolsData?._embedded?.records)) {
+      throw new Error('Horizon liquidity_pools response is missing _embedded.records')
+    }
+    const pools = poolsData._embedded.records
 
-    for (const pool of pools) {
+    for (let poolIndex = 0; poolIndex < pools.length; poolIndex++) {
+      const pool = pools[poolIndex]
       let cursor = '0'
       let hasMore = true
+      let poolCoveredUntil = start
 
-      while (hasMore) {
-        const tradesRes = await fetch(
-          `${netConfig.horizon.url}/liquidity_pools/${pool.id}/trades?cursor=${cursor}&limit=200&order=asc`
-        )
-        const tradesData = (await tradesRes.json()) as any
-        const records = tradesData._embedded?.records ?? []
-        if (records.length === 0) break
-
-        const inRange = records.filter((t: any) => {
-          const time = new Date(t.ledger_close_time).getTime()
-          return time >= start.getTime() && time <= end.getTime()
-        })
-
-        if (inRange.length > 0) {
-          const ledgers = resolvePageLedgers(
-            inRange.map((t: any) => t.paging_token ?? t.id),
-            null
+      try {
+        while (hasMore) {
+          const tradesData = await fetchHorizonJson<any>(
+            `${netConfig.horizon.url}/liquidity_pools/${pool.id}/trades?cursor=${cursor}&limit=200&order=asc`,
+            network
           )
+          const records = tradesData?._embedded?.records
+          if (!Array.isArray(records)) {
+            throw new Error(`Horizon trades response for pool ${pool.id} is missing _embedded.records`)
+          }
+          if (records.length === 0) {
+            poolCoveredUntil = end
+            break
+          }
 
-          if (ledgers !== null) {
-            const points: VenuePricePoint[] = inRange.map((t: any, i: number) => {
-              const baseCode = t.base_asset_type === 'native' ? 'XLM' : t.base_asset_code
-              const isForward = baseCode === pair.assetA.code
-              const price = isForward
-                ? parseFloat(t.counter_amount) / parseFloat(t.base_amount)
-                : parseFloat(t.base_amount) / parseFloat(t.counter_amount)
+          const inRange = records.filter((t: any) => {
+            const time = new Date(t.ledger_close_time).getTime()
+            return time >= start.getTime() && time <= end.getTime()
+          })
 
-              const sourceTime = new Date(t.ledger_close_time)
+          if (inRange.length > 0) {
+            const ledgers = resolvePageLedgers(
+              inRange.map((t: any) => t.paging_token ?? t.id),
+              null
+            )
 
-              return {
-                assetA: pair.assetA.code,
-                assetB: pair.assetB.code,
-                pairKey: pair.pairKey,
-                source: 'AMM',
-                poolId: pool.id,
-                price,
-                baseVolume: parseFloat(t.base_amount),
-                counterVolume: parseFloat(t.counter_amount),
-                ledger: ledgers[i],
-                observedAt: sourceTime,
-                sourceTime,
-                timestamp: sourceTime,
-                eventId: t.id,
-              }
-            })
+            if (ledgers !== null) {
+              const points: VenuePricePoint[] = inRange.map((t: any, i: number) => {
+                const baseCode = t.base_asset_type === 'native' ? 'XLM' : t.base_asset_code
+                const isForward = baseCode === pair.assetA.code
+                const price = isForward
+                  ? parseFloat(t.counter_amount) / parseFloat(t.base_amount)
+                  : parseFloat(t.base_amount) / parseFloat(t.counter_amount)
 
-            const { inserted } = await upsertPricePoints(points, network)
-            totalIngested += inserted.length
+                const sourceTime = new Date(t.ledger_close_time)
+
+                return {
+                  assetA: pair.assetA.code,
+                  assetB: pair.assetB.code,
+                  pairKey: pair.pairKey,
+                  source: 'AMM',
+                  poolId: pool.id,
+                  price,
+                  baseVolume: parseFloat(t.base_amount),
+                  counterVolume: parseFloat(t.counter_amount),
+                  ledger: ledgers[i],
+                  observedAt: sourceTime,
+                  sourceTime,
+                  timestamp: sourceTime,
+                  eventId: t.id,
+                }
+              })
+
+              const { inserted } = await upsertPricePoints(points, network)
+              totalIngested += inserted.length
+            }
+          }
+
+          const lastRec = records[records.length - 1]
+          cursor = lastRec.paging_token
+          const lastTime = new Date(lastRec.ledger_close_time)
+          if (lastTime.getTime() > end.getTime()) {
+            poolCoveredUntil = end
+            hasMore = false
+          } else if (lastTime.getTime() > poolCoveredUntil.getTime()) {
+            poolCoveredUntil = lastTime
           }
         }
-
-        const lastRec = records[records.length - 1]
-        cursor = lastRec.paging_token
-        if (new Date(lastRec.ledger_close_time).getTime() > end.getTime()) {
-          hasMore = false
-        }
+        // A pool that finished paging covered the whole requested range.
+        poolCoveredUntil = end
+      } catch (err) {
+        failure = err instanceof Error ? err.message : String(err)
+        log.error({ err, pair: pair.pairKey, pool: pool.id }, 'Error paging AMM trades')
+        // Any pool not yet paged leaves its trades uncovered, so only the
+        // failing pool's progress counts when it is the last pool.
+        coveredUntil = poolIndex < pools.length - 1 ? start : poolCoveredUntil
+        break
       }
     }
   } catch (err) {
+    failure = err instanceof Error ? err.message : String(err)
     log.error({ err, pair: pair.pairKey }, 'Error paging AMM trades')
+    coveredUntil = start
   }
 
-  return totalIngested
+  if (failure) return { pointsIngested: totalIngested, coveredUntil, error: failure }
+  return { pointsIngested: totalIngested, coveredUntil: end }
 }

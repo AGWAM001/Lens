@@ -206,7 +206,7 @@
             "name": "history",
             "in": "query",
             "required": false,
-            "description": "Return historical time series of TVL when true",
+            "description": "Return historical time series of TVL when true. Must be `true` or `false`; any other value is rejected with 400.",
             "schema": {
               "type": "boolean",
               "default": false
@@ -216,9 +216,11 @@
             "name": "window",
             "in": "query",
             "required": false,
-            "description": "Historical lookback window in hours (default 24). When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used.",
+            "description": "Historical lookback window in whole hours (default 24). Must be an integer from 1 to 8760; anything else is rejected with 400. When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used.",
             "schema": {
-              "type": "string",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8760,
               "default": 24
             }
           }
@@ -253,6 +255,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid parameters"
           }
         }
       }

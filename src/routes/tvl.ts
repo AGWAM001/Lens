@@ -3,8 +3,23 @@ import { pgPool } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
 import '../middleware/network'
 import { poolSnapshotHistoryLimitHours } from '../jobs/poolSnapshotRetention'
+import { z } from 'zod'
+import { formatValidationError } from '../validation'
 
 import { apiError } from '../errors'
+
+/** Maximum `window` accepted for TVL history, in hours (one year). */
+export const TVL_HISTORY_MAX_WINDOW_HOURS = 8760
+
+const TvlQuerySchema = z.object({
+  history: z.enum(['true', 'false']).default('false'),
+  window: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(TVL_HISTORY_MAX_WINDOW_HOURS)
+    .default(24),
+})
 export interface ValuationPriceSource {
   price: number
   source: string
@@ -345,7 +360,6 @@ export async function computeCurrentTvl(network: NetworkName): Promise<TvlRespon
 export async function computeTvlHistory(
   network: NetworkName,
   windowHours: number = 24,
-  intervalMinutes: number = 60
 ): Promise<TvlHistoryResponse> {
   // With pool snapshot retention on, rows older than the retention period are
   // pruned (except each pool's newest), so a longer window would come back
@@ -419,7 +433,8 @@ export async function computeTvlHistory(
   return {
     network,
     window: `${windowHours}h`,
-    interval: `${intervalMinutes}m`,
+    // The query groups by hour, so the reported interval is always hourly.
+    interval: '60m',
     points,
   }
 }
@@ -434,10 +449,14 @@ export async function registerTvlRoutes(app: FastifyInstance): Promise<void> {
     }
     const network: NetworkName = (requested as NetworkName) ?? req.network ?? activeNetwork
 
-    const isHistory = req.query.history === 'true'
+    const parsed = TvlQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      return reply.status(400).send(formatValidationError(parsed.error))
+    }
+
+    const isHistory = parsed.data.history === 'true'
     if (isHistory) {
-      const windowHours = parseInt(req.query.window ?? '24', 10) || 24
-      const history = await computeTvlHistory(network, windowHours)
+      const history = await computeTvlHistory(network, parsed.data.window)
       return reply.send(history)
     }
 
