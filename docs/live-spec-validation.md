@@ -31,6 +31,11 @@ This scheduled validation job queries every documented endpoint on the live serv
 5. **Reports rather than fails the build**
    - Because live network conditions, temporary provider downtime, or third-party outages are outside CI's control, the scheduled job logs drift and posts reports while exiting cleanly with status `0`.
 
+6. **No hard-coded fallback host**
+   - The scheduled job takes its target only from the `LIVE_API_URL` repository variable (or the `live_url` input on manual dispatch). There is no built-in fallback URL: if neither is set, the job skips with a `::warning::` annotation — the same pattern as `db-backup.yml` — instead of probing a host that is not a Lens deployment. A skipped check is therefore visible in the run log rather than silently green.
+   - The job is bounded by `timeout-minutes: 10`.
+   - If the configured target does not answer at all, the validator reports that in one unreachable line and stops, rather than repeating the same network error for every documented route or reporting a healthy run with zero mismatches.
+
 ---
 
 ## Schedule and Cost Analysis
@@ -63,5 +68,5 @@ To validate a local or remote deployment against the spec:
 npm run spec:validate-live
 
 # Validate a specific remote environment
-LIVE_API_URL=https://lens.stellar.org npm run spec:validate-live
+LIVE_API_URL=https://lens.example npm run spec:validate-live
 ```

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   loadOpenApiSpec,
   buildSpecAjv,
@@ -8,6 +10,8 @@ import {
   checkResponseAgainstSpec,
   formatMarkdownReport,
   postOrUpdateGitHubReport,
+  resolveLiveSpecBaseUrl,
+  runLiveSpecValidation,
   type ValidationSummary,
 } from '../openapi/liveValidator'
 
@@ -182,7 +186,7 @@ describe('Live Spec Validator', () => {
     it('formats a clean Markdown report with metrics and mismatch details', () => {
       const summary: ValidationSummary = {
         timestamp: '2026-10-16T12:00:00Z',
-        baseUrl: 'https://lens.stellar.org',
+        baseUrl: 'https://lens.example',
         totalDocumented: 25,
         checked: 24,
         valid: 23,
@@ -219,7 +223,7 @@ describe('Live Spec Validator', () => {
 
       const md = formatMarkdownReport(summary)
       expect(md).toContain('Live Service Spec Drift Report')
-      expect(md).toContain('https://lens.stellar.org')
+      expect(md).toContain('https://lens.example')
       expect(md).toContain('Schema Mismatches Detected (1)')
       expect(md).toContain('/price')
       expect(md).toContain('must be number')
@@ -275,6 +279,83 @@ describe('Live Spec Validator', () => {
       expect(res.action).toBe('created')
       expect(res.issueNumber).toBe(150)
       expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  describe('Target resolution, skip, and unreachable handling', () => {
+    it('resolves the target from LIVE_API_URL, then LENS_URL, with no remote fallback in CI', () => {
+      expect(
+        resolveLiveSpecBaseUrl({ LIVE_API_URL: 'https://lens.example/', LENS_URL: 'https://other.example' })
+      ).toBe('https://lens.example')
+      expect(resolveLiveSpecBaseUrl({ LENS_URL: 'https://lens.example' })).toBe('https://lens.example')
+      // In CI an unset target must skip, never fall back to a hard-coded host.
+      expect(resolveLiveSpecBaseUrl({ GITHUB_ACTIONS: 'true' })).toBeUndefined()
+      expect(resolveLiveSpecBaseUrl({ GITHUB_ACTIONS: 'true', LIVE_API_URL: '' })).toBeUndefined()
+      // Locally, unset still means the API's default port.
+      expect(resolveLiveSpecBaseUrl({})).toBe('http://localhost:3002')
+    })
+
+    it('skips with one ::warning:: line and never calls fetch when no target is configured', async () => {
+      const fetchMock = vi.fn()
+      const lines: string[] = []
+
+      const result = await runLiveSpecValidation(spec, ajv, {
+        baseUrl: undefined,
+        fetchFn: fetchMock as any,
+        log: line => lines.push(line),
+      })
+
+      expect(result.skipped).toBe(true)
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('::warning::')
+      expect(lines[0]).toContain('LIVE_API_URL is not set')
+      expect(lines[0]).toContain('skipping live spec validation')
+    })
+
+    it('reports an unreachable target in one line and stops instead of probing every route', async () => {
+      const fetchMock = vi.fn(async () => {
+        throw new Error('fetch failed')
+      })
+      const lines: string[] = []
+
+      const result = await runLiveSpecValidation(spec, ajv, {
+        baseUrl: 'https://lens.example',
+        fetchFn: fetchMock as any,
+        log: line => lines.push(line),
+      })
+
+      expect(result.skipped).toBe(false)
+      if (result.skipped) throw new Error('expected a summary')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('Target unreachable')
+      expect(lines[0]).toContain('https://lens.example')
+      expect(result.summary.checked).toBe(0)
+      expect(result.summary.unreachable).toBe(1)
+      expect(result.summary.results).toHaveLength(1)
+
+      const md = formatMarkdownReport(result.summary)
+      expect(md).toContain('UNREACHABLE')
+      expect(md).not.toContain('HEALTHY')
+    })
+  })
+
+  describe('live-spec-validation workflow', () => {
+    const workflow = readFileSync(
+      resolve(__dirname, '../../.github/workflows/live-spec-validation.yml'),
+      'utf8'
+    )
+
+    it('has no hard-coded fallback host and skips with a ::warning:: when LIVE_API_URL is unset', () => {
+      expect(workflow).not.toContain('lens.stellar.org')
+      expect(workflow).toContain('vars.LIVE_API_URL')
+      expect(workflow).toContain('::warning::LIVE_API_URL is not set')
+      expect(workflow).toContain("steps.config.outputs.configured == 'true'")
+    })
+
+    it('bounds the job with timeout-minutes', () => {
+      expect(workflow).toMatch(/timeout-minutes:\s*\d+/)
     })
   })
 })
