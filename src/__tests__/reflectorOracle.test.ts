@@ -90,11 +90,13 @@ function stubRpc(options: { decimals?: Record<string, number>; base?: Record<str
     const { name } = operationOf(tx)
     const network = tx.networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet'
     calls.push({ name, network })
-    if (name === 'decimals') return { result: { retval: xdr.ScVal.scvU32(decimals[network]) } }
-    if (name === 'base') return { result: { retval: base[network] } }
+    // `isSimulationSuccess` checks for `transactionData`, which every real
+    // successful simulation response carries.
+    const ok = (retval: xdr.ScVal) => ({ transactionData: '', result: { retval } })
+    if (name === 'decimals') return ok(xdr.ScVal.scvU32(decimals[network]))
+    if (name === 'base') return ok(base[network])
     if (name === 'lastprice') {
-      const raw = nativeToScVal({ price: price[network], timestamp: 1_760_000_000n })
-      return { result: { retval: raw } }
+      return ok(nativeToScVal({ price: price[network], timestamp: 1_760_000_000n }))
     }
     throw new Error(`unexpected contract call ${name}`)
   })
