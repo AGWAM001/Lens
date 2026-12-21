@@ -671,7 +671,8 @@ Every venue adapter explicitly declares its `sourceTimeCapability`:
 | **AMM (Snapshots)** | `unavailable` | - | State snapshot; `source_time` is `null`. |
 | **Soroswap AMM** | `unavailable` | - | Contract simulation; `source_time` is `null` (never backfilled with wall-clock). |
 | **Aquarius AMM** | `unavailable` | - | API state snapshot; `source_time` is `null` (never backfilled with wall-clock). |
-| **CEX Adapters** | `provided` | `exchange_timestamp` | Exchange-reported trade/ticker timestamp. |
+| **KuCoin / Coinbase** | `provided` | `exchange_timestamp` | Exchange-reported trade/ticker timestamp. |
+| **Gate.io** | `unavailable` | - | Ticker endpoint returns no time; `source_time` is `null` (never fabricated). |
 
 ### Bucketing Rationale
 

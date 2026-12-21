@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { cachePolicyFor, varyFor } from '../src/middleware/cachePolicy'
+import { buildApp } from '../src/app'
+import {
+  cachePolicyFor,
+  varyFor,
+  isDeliberatelyNoStore,
+  DELIBERATELY_NO_STORE_GET_ROUTES,
+} from '../src/middleware/cachePolicy'
 import { INTERVAL_SECONDS } from '../src/candleIntervals'
 
 // Unit tests for the per-route Cache-Control policy (issue #266).
@@ -35,8 +41,65 @@ describe('cachePolicyFor', () => {
 
   it('marks per-caller responses no-store', () => {
     expect(cachePolicyFor('GET', '/usage/me', 200)).toBe('no-store')
+    expect(cachePolicyFor('GET', '/usage', 200)).toBe('no-store')
     expect(cachePolicyFor('GET', '/admin/keys', 200)).toBe('no-store')
     expect(cachePolicyFor('GET', '/admin/usage', 200)).toBe('no-store')
+  })
+
+  it('gives every newly classified public route a deliberate policy', () => {
+    const expected: Record<string, string> = {
+      '/movers': 'public, max-age=60',
+      '/pegs': 'public, max-age=60',
+      '/venues': 'public, max-age=120',
+      '/venues/registry': 'public, max-age=3600',
+      '/rates': 'public, max-age=120',
+      '/rates/:asset': 'public, max-age=120',
+      '/book/:assetA/:assetB': 'public, max-age=30',
+      '/impact/:assetA/:assetB': 'public, max-age=30',
+      '/dispersion': 'public, max-age=60',
+      '/dispersion/:assetA/:assetB': 'public, max-age=60',
+      '/correlation': 'public, max-age=60',
+      '/price/:asset/fiat': 'public, max-age=30',
+      '/supported': 'public, max-age=3600',
+      '/discovery/search': 'public, max-age=3600',
+    }
+    for (const [route, policy] of Object.entries(expected)) {
+      expect(cachePolicyFor('GET', route, 200), route).toBe(policy)
+    }
+  })
+
+  it('classifies every registered GET route deliberately', async () => {
+    const routes: string[] = []
+    const app = await buildApp({
+      onRoute: (route) => {
+        const methods = Array.isArray(route.method) ? route.method : [route.method]
+        if (methods.includes('GET')) routes.push(route.url)
+      },
+    })
+    await app.ready()
+    try {
+      expect(routes.length).toBeGreaterThan(20)
+      for (const route of routes) {
+        const policy = cachePolicyFor('GET', route, 200, {})
+        if (isDeliberatelyNoStore(route)) {
+          expect(policy, `${route} is on the deliberately-no-store list`).toBe('no-store')
+        } else {
+          expect(policy, `${route} has no deliberate cache policy`).not.toBe('no-store')
+        }
+      }
+      // Every allow-list entry must still be a real registered route.
+      for (const listed of DELIBERATELY_NO_STORE_GET_ROUTES) {
+        expect(routes, `${listed} is no longer registered`).toContain(listed)
+      }
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('flags a new GET route that was added without a decision', () => {
+    const newRoute = '/some/future/route'
+    expect(isDeliberatelyNoStore(newRoute)).toBe(false)
+    expect(cachePolicyFor('GET', newRoute, 200)).toBe('no-store')
   })
 
   it('marks mutations no-store', () => {

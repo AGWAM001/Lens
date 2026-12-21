@@ -214,6 +214,8 @@ export interface CoinbaseProduct {
  * than from a binary approximation of what the exchange sent.
  */
 export interface CoinbaseTicker extends CexTicker {
+  /** Coinbase always reports a time for a ticker; narrowed from CexTicker. */
+  timestamp: Date
   /** Product the quote was read from, e.g. "XLM-USD". */
   productId: string
   /** Fields exactly as Coinbase sent them; a field is absent when it was missing. */
