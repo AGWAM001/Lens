@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { activeNetwork } from '../config'
-import { formatValidationError, VALIDATION_ERROR_CODE } from '../validation'
+import { formatValidationError, queryNumber, VALIDATION_ERROR_CODE } from '../validation'
 import {
   ALLOWED_SORT_FIELDS,
   MARKET_CAP_CODE,
@@ -18,17 +18,15 @@ import '../middleware/network' // declares req.network on the FastifyRequest typ
 // and is shared with the GraphQL `screener` query; this route owns only the
 // HTTP concerns: query-string validation and error shaping.
 
-const numFilter = (name: string) =>
-  z.coerce.number({ error: `${name} must be a valid number` }).optional()
+const numFilter = (name: string) => queryNumber(name).optional()
 
 const ScreenerQuerySchema = z
   .object({
     // Historical behavior: limit is clamped to [1, 100] inside runScreener,
     // never rejected. `GET /screener?limit=500` returns 100 rows, `limit=0`
     // behaves as 1.
-    limit: z.coerce
-      .number({ error: 'limit must be a valid integer' })
-      .int({ error: 'limit must be a valid integer' })
+    limit: queryNumber('limit', 'limit must be a valid integer')
+      .pipe(z.number().int({ error: 'limit must be a valid integer' }))
       .default(SCREENER_DEFAULT_LIMIT),
     sortBy: z.string().default('volume'),
     order: z
