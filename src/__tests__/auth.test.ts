@@ -28,6 +28,7 @@ vi.mock('../db', () => ({
 }))
 
 import { prisma } from '../db'
+import { legacyReadPriceAccess } from '../api/legacyAccess'
 import {
   registerApiKeyAuth,
   registerAdminAuth,
@@ -1313,5 +1314,54 @@ describe('lastUsedAt recording & throttling', () => {
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ ok: true })
     expect(mockUpdate).toHaveBeenCalledTimes(1)
+  })
+})
+
+
+describe('Legacy read scope rollout (#626)', () => {
+  it('keeps API-key authentication without adding a scope by default', () => {
+    expect(legacyReadPriceAccess({})).toEqual({ auth: 'api-key' })
+    expect(legacyReadPriceAccess({ LEGACY_READ_PRICES_SCOPE: 'false' })).toEqual({ auth: 'api-key' })
+  })
+
+  it('refuses to enable the rollout with the API-key hook disabled', () => {
+    expect(() => legacyReadPriceAccess({
+      LEGACY_READ_PRICES_SCOPE: 'true', REQUIRE_API_KEY: 'false',
+    })).toThrow(/REQUIRE_API_KEY/)
+  })
+
+  it('enforces the read scope only after the cutover and preserves wildcard and empty scopes', async () => {
+    const app = Fastify()
+    await app.register(registerApiKeyAuth)
+    app.get('/legacy-read', { config: legacyReadPriceAccess({}) }, async () => ({ ok: true }))
+    app.get('/scoped-read', { config: legacyReadPriceAccess({ LEGACY_READ_PRICES_SCOPE: 'true' }) }, async () => ({ ok: true }))
+    const keys = [
+      { token: 'lens_history_only', scopes: ['read:history'], scopedStatus: 403 },
+      { token: 'lens_prices', scopes: ['read:prices'], scopedStatus: 200 },
+      { token: 'lens_wildcard', scopes: ['*'], scopedStatus: 200 },
+      { token: 'lens_legacy', scopes: [], scopedStatus: 200 },
+    ]
+    mockFindUnique.mockImplementation(({ where }: any) => {
+      const key = keys.find(k => hashApiKey(k.token) === where.hash)
+      return Promise.resolve(key ? {
+        id: key.token, label: 'fixture', ratePerMin: 60, ratePerDay: 0,
+        revokedAt: null, expiresAt: null, scopes: key.scopes,
+      } : null)
+    })
+    mockUpdate.mockResolvedValue({})
+    try {
+      for (const url of ['/legacy-read', '/scoped-read']) {
+        expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401)
+      }
+      for (const key of keys) {
+        const headers = { authorization: `Bearer ${key.token}` }
+        expect((await app.inject({ method: 'GET', url: '/legacy-read', headers })).statusCode).toBe(200)
+        const result = await app.inject({ method: 'GET', url: '/scoped-read', headers })
+        expect(result.statusCode).toBe(key.scopedStatus)
+        if (key.scopedStatus === 403) expect(result.json().requiredScope).toBe('read:prices')
+      }
+    } finally {
+      await app.close()
+    }
   })
 })
