@@ -1,10 +1,11 @@
-
 import { formatValidationError } from "../validation"
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { pgPool } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
 import '../middleware/network' // declares req.network on the FastifyRequest type
+
+export const MAX_BASKET_ASSETS = 10
 
 async function fetchAssetVWAP(asset: string, network: NetworkName): Promise<number | null> {
   const result = await pgPool.query(
@@ -48,6 +49,29 @@ const BasketQuerySchema = z
         message: 'basket requires at least 2 assets',
       })
     }
+    if (assets.length > MAX_BASKET_ASSETS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['asset'],
+        message: `basket cannot contain more than ${MAX_BASKET_ASSETS} assets`,
+      })
+    }
+    if (assets.some((asset) => asset.trim().length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['asset'],
+        message: 'asset codes must not be empty',
+      })
+    }
+    const normalizedAssets = assets.map((asset) => asset.toUpperCase())
+    const duplicates = normalizedAssets.filter((asset, index) => normalizedAssets.indexOf(asset) !== index)
+    if (duplicates.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['asset'],
+        message: `duplicate asset code: ${duplicates[0]}`,
+      })
+    }
     if (assets.length !== weightStrings.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -55,12 +79,15 @@ const BasketQuerySchema = z
         message: 'number of assets and weights must match',
       })
     }
-    const weights = weightStrings.map((w) => parseFloat(w))
-    if (weights.some((w) => isNaN(w) || w <= 0)) {
+    const isPlainDecimal = /^(?:\d+(?:\.\d*)?|\.\d+)$/
+    const weights = weightStrings.map((weight) => Number(weight))
+    if (weightStrings.some((weight, index) =>
+      !isPlainDecimal.test(weight) || !Number.isFinite(weights[index]) || weights[index] <= 0
+    )) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['weight'],
-        message: 'all weights must be positive numbers',
+        message: 'all weights must be positive finite decimal numbers',
       })
     }
   })
@@ -76,7 +103,7 @@ export async function registerBasketRoutes(app: FastifyInstance) {
     const assets = parsed.data.asset ?? []
     const weightStrings = parsed.data.weight ?? []
 
-    const rawWeightValues = weightStrings.map((w) => parseFloat(w))
+    const rawWeightValues = weightStrings.map((weight) => Number(weight))
 
     const weightSum = rawWeightValues.reduce((a, b) => a + b, 0)
     const normalizedWeights = rawWeightValues.map((w) => w / weightSum)
