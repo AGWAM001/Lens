@@ -2,9 +2,8 @@
  * Tests for the real fetchPoolsFromFactory (not mocked), stubbing the RPC.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fetchPoolsFromFactory } from '../ingest/venues/soroswap'
-import { fetchOk, fetchFailed } from '../ingest/fetchResult'
-import { recordSourceFailure, clearSourceFailure, resetSourceFailures, listSourceFailures } from '../ingest/sourceFailures'
+import { fetchPoolsFromFactory, ingestPair } from '../ingest/venues/soroswap'
+import { resetSourceFailures, listSourceFailures } from '../ingest/sourceFailures'
 
 vi.mock('../config', () => ({
   activeNetwork: 'testnet',
@@ -60,21 +59,29 @@ describe('fetchPoolsFromFactory', () => {
     expect(res.ok).toBe(false)
   })
 
-  it('a later success clears the recorded failure', async () => {
-    rpcMock.simulateTransaction.mockResolvedValue({
-      error: 'host invocation failed\n\nCaused by:\n    Error(Contract, #205)',
-    })
-    await fetchPoolsFromFactory(FACTORY, TOKEN_A, TOKEN_B, 'testnet')
-
-    // Now success
-    const { nativeToScVal } = await import('@stellar/stellar-sdk')
-    rpcMock.simulateTransaction.mockResolvedValue({
-      result: { retval: nativeToScVal('CPOOL', { type: 'string' }) },
-    })
+  it('any other contract error is a failure, not an empty answer', async () => {
+    rpcMock.simulateTransaction.mockResolvedValue({ error: 'HostError: Error(Contract, #201)' })
     const res = await fetchPoolsFromFactory(FACTORY, TOKEN_A, TOKEN_B, 'testnet')
-    expect(res.ok).toBe(true)
-    // simulate caller clearing
-    clearSourceFailure('soroswap_amm', 'testnet', 'USDC/XLM')
+    expect(res.ok).toBe(false)
+  })
+
+  it('ingestPair records a failed factory read and a later answer clears it', async () => {
+    const pair = {
+      pairKey: 'USDC/XLM',
+      assetA: { code: 'XLM', issuer: null },
+      assetB: { code: 'USDC', issuer: null },
+    }
+    const tokens = [
+      { address: TOKEN_A, symbol: 'XLM', name: 'XLM', decimals: 7 },
+      { address: TOKEN_B, symbol: 'USDC', name: 'USDC', decimals: 7 },
+    ]
+
+    rpcMock.simulateTransaction.mockRejectedValueOnce(new Error('rpc unreachable'))
+    await ingestPair(pair, tokens, FACTORY, undefined, 'testnet')
+    expect(listSourceFailures('testnet', 'USDC/XLM').map((f) => f.source)).toEqual(['soroswap_amm'])
+
+    rpcMock.simulateTransaction.mockResolvedValueOnce({ error: 'HostError: Error(Contract, #205)' })
+    await ingestPair(pair, tokens, FACTORY, undefined, 'testnet')
     expect(listSourceFailures('testnet', 'USDC/XLM')).toHaveLength(0)
   })
 })

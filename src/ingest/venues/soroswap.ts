@@ -113,8 +113,8 @@ export async function fetchSoroswapTokenList(
  * bb90a655); it has no `get_pools`. A pair that has not been created comes
  * back as a contract error (FactoryError::PairDoesNotExist = 205). That is a
  * real, reportable "no pair here" answer — zero pools, no recorded failure —
- * not an outage. Only an RPC/transport failure (or a non-contract simulation
- * error) is a real failure.
+ * not an outage. An RPC/transport failure, or any other simulation error,
+ * is a real failure.
  */
 export async function fetchPoolsFromFactory(
   factoryAddress: string,
@@ -147,8 +147,7 @@ export async function fetchPoolsFromFactory(
 
     if (SorobanRpc.Api.isSimulationError(sim)) {
       // Soroswap's `get_pair` returns `Result<Address, FactoryError>`: a
-      // missing/uninitialised pair surfaces as a contract error
-      // (Error(Contract, #...)). That is the contract answering "no pair for
+      // missing pair surfaces as Error(Contract, #205). That is the contract answering "no pair for
       // this token pair" — zero pools, no recorded failure.
       if (isPairMissingSimulationError(sim.error)) {
         log.debug({ tokenA, tokenB, error: sim.error }, 'get_pair: pair does not exist')
@@ -168,10 +167,12 @@ export async function fetchPoolsFromFactory(
   }
 }
 
-/** A contract error from Soroswap's `get_pair` (FactoryError::PairDoesNotExist
- *  or FactoryError::NotInitialized) means "no pair available", not an outage. */
+/**
+ * FactoryError::PairDoesNotExist (205) is the factory answering "no such pair".
+ * Any other contract error, such as NotInitialized (201), is a real failure.
+ */
 function isPairMissingSimulationError(error: unknown): boolean {
-  return typeof error === 'string' && /Error\(Contract,\s*#/i.test(error)
+  return typeof error === 'string' && /Error\(Contract,\s*#205\)/.test(error)
 }
 
 // ── Reserve reading ───────────────────────────────────────────────────────────

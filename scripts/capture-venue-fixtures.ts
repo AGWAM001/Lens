@@ -247,7 +247,9 @@ async function plans(): Promise<Capture[]> {
         if (usdc !== new Asset('USDC', CIRCLE_USDC_MAINNET).contractId(Networks.PUBLIC)) {
           throw new Error('Soroswap token list USDC contract does not match the Circle USDC asset contract')
         }
-        const pools = await fetchPoolsFromFactory(net.soroswap.factoryAddress, xlm, usdc, 'mainnet')
+        const found = await fetchPoolsFromFactory(net.soroswap.factoryAddress, xlm, usdc, 'mainnet')
+        if (!found.ok) throw found.error
+        const pools = found.data
         if (pools.length === 0) throw new Error('Soroswap factory returned no XLM/USDC pool')
         for (const pool of pools) await fetchPoolReserves(pool, 'mainnet')
         await fetchTokenDecimals(xlm, 'mainnet')
