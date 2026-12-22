@@ -72,6 +72,36 @@ export function createPricePointsRetentionQueue() {
   })
 }
 
+const HOUR_MS = 60 * 60 * 1_000
+const DAY_MS = 24 * HOUR_MS
+
+/**
+ * The one cutoff for a retention run (#753): `retentionDays` before `nowMs`,
+ * floored to the start of its (UTC) hour.
+ *
+ * Flooring is what makes a bucket roll up whole or not at all. With a moving
+ * cutoff such as 10:30, the 10:00 bucket's first half is rolled up and
+ * deleted in one run and its second half overwrites that aggregate in the
+ * next, losing the first half's volume, VWAP, trade count and open price.
+ * With the cutoff floored to 10:00, every row in the 10:00 bucket is at or
+ * after the cutoff and stays raw until a later run's cutoff passes 11:00,
+ * when the whole hour is rolled up in one statement. A row exactly at the
+ * cutoff is likewise retained (`timestamp < cutoff`, never `<=`).
+ *
+ * Computed once per run in code and passed as a bound parameter to both the
+ * roll-up and every delete batch, so the deletes can never evaluate a later
+ * `NOW()` and remove a row the roll-up never saw.
+ */
+export function hourFlooredRetentionCutoff(
+  retentionDays: number,
+  nowMs: number = Date.now()
+): Date {
+  if (!Number.isFinite(retentionDays) || retentionDays < 0) {
+    throw new RangeError('Retention days must be a non-negative number')
+  }
+  return new Date(Math.floor((nowMs - retentionDays * DAY_MS) / HOUR_MS) * HOUR_MS)
+}
+
 /**
  * Rolls up raw price_points older than `retentionDays` into 1-hour buckets in
  * `price_aggregates` before they are pruned.
@@ -86,20 +116,37 @@ export async function rollupOldPricePoints(
   retentionDays: number = PRICE_POINTS_RETENTION_DAYS,
   network: NetworkName = activeNetwork
 ): Promise<{ rawCount: number; aggregateCount: number }> {
-  if (!Number.isFinite(retentionDays) || retentionDays < 0) {
-    throw new RangeError('Retention days must be a non-negative number')
-  }
+  return rollupPricePointsBefore(network, hourFlooredRetentionCutoff(retentionDays))
+}
 
+async function rollupPricePointsBefore(
+  network: NetworkName,
+  cutoff: Date
+): Promise<{ rawCount: number; aggregateCount: number }> {
+  // Repeat safety (#753): the upsert recomputes a whole bucket from its raw
+  // rows rather than incrementing the stored aggregate, so re-running it
+  // over the same raw set writes the same values, and re-running after the
+  // raw rows are deleted selects nothing and changes nothing. The one case
+  // recomputation alone cannot handle is a run that failed halfway through
+  // the delete batches: the next run would see only the undeleted remainder
+  // of a bucket and overwrite the stored aggregate with that partial set.
+  // The WHERE on DO UPDATE therefore refuses to replace a bucket with a
+  // smaller set — fewer trades or less volume than it already holds — so a
+  // partial remainder (or a late-arriving subset of an already-rolled hour)
+  // leaves the stored aggregate standing while its raw rows are pruned. A
+  // set at least as large as the stored one still updates, which is what
+  // lets a complete hour correct an aggregate another writer left behind.
   const result = await longRunningDb.query(
     `WITH points_to_rollup AS (
        SELECT network, pair_key, date_trunc('hour', timestamp) AS bucket,
-              price, base_volume, source, timestamp
+              price::numeric AS price, base_volume::numeric AS base_volume,
+              source, timestamp
        FROM price_points
-       WHERE network = $1 AND timestamp < NOW() - ($2 || ' days')::interval
+       WHERE network = $1 AND timestamp < $2
      ),
      inserted AS (
        INSERT INTO price_aggregates (
-         network, pair_key, window, bucket,
+         network, pair_key, "window", bucket,
          vwap, sdex_vwap, amm_vwap,
          volume, sdex_volume, amm_volume,
          trade_count, open_price, close_price, high_price, low_price
@@ -107,17 +154,17 @@ export async function rollupOldPricePoints(
        SELECT
          network,
          pair_key,
-         '1h' AS window,
+         '1h' AS "window",
          bucket,
          COALESCE(
-           SUM(price * base_volume) / NULLIF(SUM(base_volume), 0),
+           SUM(price * base_volume) / NULLIF(SUM(base_volume), 0::numeric),
            AVG(price)
          ) AS vwap,
-         SUM(CASE WHEN source = 'SDEX' THEN price * base_volume ELSE 0 END) / NULLIF(SUM(CASE WHEN source = 'SDEX' THEN base_volume ELSE 0 END), 0) AS sdex_vwap,
-         SUM(CASE WHEN source != 'SDEX' THEN price * base_volume ELSE 0 END) / NULLIF(SUM(CASE WHEN source != 'SDEX' THEN base_volume ELSE 0 END), 0) AS amm_vwap,
-         COALESCE(SUM(base_volume), 0) AS volume,
-         COALESCE(SUM(CASE WHEN source = 'SDEX' THEN base_volume ELSE 0 END), 0) AS sdex_volume,
-         COALESCE(SUM(CASE WHEN source != 'SDEX' THEN base_volume ELSE 0 END), 0) AS amm_volume,
+         SUM(CASE WHEN source = 'SDEX' THEN price * base_volume ELSE 0::numeric END) / NULLIF(SUM(CASE WHEN source = 'SDEX' THEN base_volume ELSE 0::numeric END), 0::numeric) AS sdex_vwap,
+         SUM(CASE WHEN source != 'SDEX' THEN price * base_volume ELSE 0::numeric END) / NULLIF(SUM(CASE WHEN source != 'SDEX' THEN base_volume ELSE 0::numeric END), 0::numeric) AS amm_vwap,
+         COALESCE(SUM(base_volume), 0::numeric) AS volume,
+         COALESCE(SUM(CASE WHEN source = 'SDEX' THEN base_volume ELSE 0::numeric END), 0::numeric) AS sdex_volume,
+         COALESCE(SUM(CASE WHEN source != 'SDEX' THEN base_volume ELSE 0::numeric END), 0::numeric) AS amm_volume,
          COUNT(*)::int AS trade_count,
          (ARRAY_AGG(price ORDER BY timestamp ASC))[1] AS open_price,
          (ARRAY_AGG(price ORDER BY timestamp DESC))[1] AS close_price,
@@ -125,7 +172,7 @@ export async function rollupOldPricePoints(
          MIN(price) AS low_price
        FROM points_to_rollup
        GROUP BY network, pair_key, bucket
-       ON CONFLICT (network, pair_key, window, bucket) DO UPDATE SET
+       ON CONFLICT (network, pair_key, "window", bucket) DO UPDATE SET
          vwap = EXCLUDED.vwap,
          sdex_vwap = COALESCE(EXCLUDED.sdex_vwap, price_aggregates.sdex_vwap),
          amm_vwap = COALESCE(EXCLUDED.amm_vwap, price_aggregates.amm_vwap),
@@ -137,12 +184,14 @@ export async function rollupOldPricePoints(
          close_price = COALESCE(EXCLUDED.close_price, price_aggregates.close_price),
          high_price = GREATEST(EXCLUDED.high_price, price_aggregates.high_price),
          low_price = LEAST(EXCLUDED.low_price, price_aggregates.low_price)
+       WHERE EXCLUDED.trade_count >= COALESCE(price_aggregates.trade_count, 0)
+         AND EXCLUDED.volume >= COALESCE(price_aggregates.volume, 0::numeric)
        RETURNING 1
      )
      SELECT
        (SELECT COUNT(*) FROM points_to_rollup)::int AS raw_count,
        (SELECT COUNT(*) FROM inserted)::int AS aggregate_count`,
-    [network, retentionDays]
+    [network, cutoff]
   )
 
   const row = result.rows[0]
@@ -186,8 +235,14 @@ export async function pruneOldPricePoints(
     throw new RangeError('Retention days must be a non-negative number')
   }
 
+  // One hour-floored cutoff for the whole run (#753), shared by the roll-up
+  // and every delete batch below: a bucket is rolled up whole, and no batch
+  // can delete a row that crossed a later, separately evaluated cutoff
+  // without having been rolled up first.
+  const cutoff = hourFlooredRetentionCutoff(retentionDays)
+
   // 1. Roll up raw points before pruning — history is the product!
-  const { rawCount } = await rollupOldPricePoints(retentionDays, network)
+  const { rawCount } = await rollupPricePointsBefore(network, cutoff)
 
   // 2. Delete raw points in bounded batches, yielding between batches.
   let totalPruned = 0
@@ -198,7 +253,7 @@ export async function pruneOldPricePoints(
       `WITH batch AS (
          SELECT ctid
          FROM price_points
-         WHERE network = $1 AND timestamp < NOW() - ($2 || ' days')::interval
+         WHERE network = $1 AND timestamp < $2
          ORDER BY timestamp
          LIMIT $3
          FOR UPDATE SKIP LOCKED
@@ -206,7 +261,7 @@ export async function pruneOldPricePoints(
        DELETE FROM price_points AS points
        USING batch
        WHERE points.ctid = batch.ctid`,
-      [network, retentionDays, batchSize]
+      [network, cutoff, batchSize]
     )
 
     const pruned = result.rowCount ?? 0
