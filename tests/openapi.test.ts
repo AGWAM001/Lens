@@ -127,6 +127,20 @@ describe('OpenAPI route coverage', () => {
     expect(phantom, `Documented but unregistered: ${JSON.stringify(phantom)}`).toEqual([])
   })
 
+  it('declares the legacy REST access policy without marking any route public', () => {
+    const routes = ["GET /usage","GET /usage/me","GET /impact/{assetA}/{assetB}","POST /pairs","GET /movers","GET /rates","GET /rates/{asset}","GET /correlation","GET /dispersion","GET /dispersion/{assetA}/{assetB}"]
+    const scopedReads = new Set(routes.filter(route => route !== 'POST /pairs' && !route.startsWith('GET /usage')))
+    for (const key of routes) {
+      const route = registered.find(r => `${r.method} ${r.path}` === key)
+      expect(route, key).toBeDefined()
+      expect(route?.config.auth, key).toBe('api-key')
+      expect(route?.config.public, key).not.toBe(true)
+      expect(route?.config.scope, key).toBe(
+        scopedReads.has(key) && process.env.LEGACY_READ_PRICES_SCOPE === 'true' ? 'read:prices' : undefined,
+      )
+    }
+  })
+
   it('declares access control on every non-internal route', () => {
     // Access control lives in a route's options object, which is the easiest
     // thing to leave out when a handler is written straight after the path
@@ -135,20 +149,9 @@ describe('OpenAPI route coverage', () => {
     //
     // Every public route must say what it is: an API-key scope, an explicit
     // `public: true`, or the admin pair. Silence is not a policy.
-    // Routes that predate this check. Adding a scope to a live route refuses
-    // every existing key that lacks it, so these are frozen rather than fixed
-    // here — see the issue linked below. The list may shrink; it must not grow.
+    // #626 declares the prior legacy REST routes explicitly. The read-scope
+    // cutover is operator-controlled; GraphQL remains the intentional exception.
     const UNDECLARED_LEGACY = new Set([
-      'GET /usage',
-      'GET /usage/me',
-      'GET /impact/{assetA}/{assetB}',
-      'POST /pairs',
-      'GET /movers',
-      'GET /rates',
-      'GET /rates/{asset}',
-      'GET /correlation',
-      'GET /dispersion',
-      'GET /dispersion/{assetA}/{assetB}',
       // /graphql is deliberate: #623 enforces scope per field against
       // FIELD_SCOPES, because one route-level scope cannot express a document
       // that selects fields with different requirements.

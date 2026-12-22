@@ -45,6 +45,6 @@ export async function registerUsageRoutes(app: FastifyInstance) {
     return reply.send(summary)
   }
 
-  app.get('/usage/me', handleCallerUsage)
-  app.get('/usage', handleCallerUsage)
+  app.get('/usage/me', { config: { auth: 'api-key' } }, handleCallerUsage)
+  app.get('/usage', { config: { auth: 'api-key' } }, handleCallerUsage)
 }

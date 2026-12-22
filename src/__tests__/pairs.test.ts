@@ -109,6 +109,41 @@ describe('POST /pairs', () => {
     expect(res.statusCode).toBe(401)
   })
 
+  it('fails closed when the legacy admin credential is not configured', async () => {
+    const app = await buildApp()
+    delete process.env.ADMIN_API_KEY
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/pairs',
+        headers: { 'x-admin-key': ADMIN_KEY },
+        payload: { assetA: 'XLM:native', assetB: `USDC:${VALID_ISSUER}` },
+      })
+      expect(response.statusCode).toBe(401)
+      expect(mockRegisterPair).not.toHaveBeenCalled()
+      expect(mockPersistPair).not.toHaveBeenCalled()
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('rejects an ordinary bearer key before writing a pair', async () => {
+    const app = await buildApp()
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/pairs',
+        headers: { authorization: 'Bearer lens_read_only_fixture' },
+        payload: { assetA: 'XLM:native', assetB: `USDC:${VALID_ISSUER}` },
+      })
+      expect(response.statusCode).toBe(401)
+      expect(mockRegisterPair).not.toHaveBeenCalled()
+      expect(mockPersistPair).not.toHaveBeenCalled()
+    } finally {
+      await app.close()
+    }
+  })
+
   it('returns 400 when assetA is missing', async () => {
     const app = await buildApp()
 
