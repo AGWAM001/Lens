@@ -92,7 +92,10 @@ describe.skipIf(!runDbTests)('TWAP query against Postgres', () => {
     // The same quiet window with a price just inside the cap: that price is the TWAP.
     await insertPrice('9', 60 + 179)
     const carried = await computeTWAP(PAIR, 60, { network: NETWORK, decimalFormat: 'string' })
-    expect(carried.twap).toBe('9')
+    // Postgres NUMERIC retains its scale in string mode. Test the exact
+    // decimal value without requiring a particular trailing-zero representation.
+    expect(typeof carried.twap).toBe('string')
+    expect(carried.twap).toMatch(/^9(?:\.0+)?$/)
     expect(carried.sampleCount).toBe(1)
     expect(carried.stale).toBe(true)
   })
