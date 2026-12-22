@@ -43,7 +43,9 @@ vi.mock('@stellar/stellar-sdk', async (importOriginal) => {
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ingestPair } from '../ingest/venues/sdex'
+import { ingestPair, fetchSdexTrades } from '../ingest/venues/sdex'
+import { HorizonRateLimitError, isHorizonRateLimitError } from '../ingest/venues/horizon'
+import { getFailedSources, resetSourceFailures } from '../ingest/sourceFailures'
 
 describe('SDEX Ingester', () => {
   const mockPair = {
@@ -54,6 +56,7 @@ describe('SDEX Ingester', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    resetSourceFailures()
     global.fetch = vi.fn()
   })
 
@@ -164,5 +167,79 @@ describe('SDEX Ingester', () => {
     // column is required — so nothing is written and the cursor is not moved.
     expect(mocks.db.upsertPricePoints).not.toHaveBeenCalled()
     expect(mocks.db.setIndexerCursor).not.toHaveBeenCalled()
+  })
+
+  describe('a failed fetch is not an empty page (#635)', () => {
+    it('fetchSdexTrades distinguishes a thrown Horizon error from zero trades', async () => {
+      mocks.db.getIndexerState.mockResolvedValue({ cursor: '0', ledger: null })
+
+      mocks.horizon.mockCall.mockRejectedValueOnce(new Error('ECONNRESET'))
+      const failed = await fetchSdexTrades(mockPair as any)
+      expect(failed.ok).toBe(false)
+
+      mocks.horizon.mockCall.mockResolvedValueOnce({ records: [] })
+      const empty = await fetchSdexTrades(mockPair as any)
+      expect(empty).toEqual({ ok: true, data: null })
+      expect(failed).not.toEqual(empty)
+    })
+
+    it('records an SDEX source failure and does not move the cursor', async () => {
+      mocks.db.getIndexerState.mockResolvedValue({ cursor: '12345', ledger: 512345 })
+      mocks.horizon.mockCall.mockRejectedValue(new Error('Horizon unavailable'))
+
+      await ingestPair(mockPair as any)
+
+      expect(getFailedSources('testnet', mockPair.pairKey)).toEqual(['SDEX'])
+      expect(mocks.db.upsertPricePoints).not.toHaveBeenCalled()
+      expect(mocks.db.setIndexerCursor).not.toHaveBeenCalled()
+    })
+
+    it('a successful fetch with zero trades records no failure and clears an old one', async () => {
+      mocks.db.getIndexerState.mockResolvedValue({ cursor: '0', ledger: null })
+
+      mocks.horizon.mockCall.mockRejectedValueOnce(new Error('Horizon unavailable'))
+      await ingestPair(mockPair as any)
+      expect(getFailedSources('testnet', mockPair.pairKey)).toEqual(['SDEX'])
+
+      mocks.horizon.mockCall.mockResolvedValueOnce({ records: [] })
+      await ingestPair(mockPair as any)
+      expect(getFailedSources('testnet', mockPair.pairKey)).toEqual([])
+      expect(mocks.db.upsertPricePoints).not.toHaveBeenCalled()
+      expect(mocks.db.setIndexerCursor).not.toHaveBeenCalled()
+    })
+
+    it('rethrows a Horizon 429 in the form the runner backs off on, and records the failure', async () => {
+      mocks.db.getIndexerState.mockResolvedValue({ cursor: '12345', ledger: 512345 })
+      // The SDK's NetworkError shape: message is the status text (no 429 in
+      // it), the Horizon problem body rides along as `.response`.
+      const sdkError = Object.assign(new Error('Too Many Requests'), {
+        response: { status: 429, title: 'Rate Limit Exceeded' },
+      })
+      mocks.horizon.mockCall.mockRejectedValue(sdkError)
+
+      const err = await ingestPair(mockPair as any).catch((e) => e)
+      expect(err).toBeInstanceOf(HorizonRateLimitError)
+      // The runner categorises by message: /429|rate.?limit/i -> rate_limit.
+      expect(err.message).toMatch(/429|rate.?limit/i)
+      expect(getFailedSources('testnet', mockPair.pairKey)).toEqual(['SDEX'])
+      expect(mocks.db.setIndexerCursor).not.toHaveBeenCalled()
+    })
+
+    it('recognises a 429 in the shapes an SDK/HTTP error can carry', () => {
+      expect(isHorizonRateLimitError(new Error('Request failed with status code 429'))).toBe(true)
+      expect(isHorizonRateLimitError(Object.assign(new Error('x'), { status: 429 }))).toBe(true)
+      expect(
+        isHorizonRateLimitError(Object.assign(new Error('x'), { response: { status: 429 } })),
+      ).toBe(true)
+      expect(
+        isHorizonRateLimitError(
+          Object.assign(new Error('x'), { response: { data: { status: 429 } } }),
+        ),
+      ).toBe(true)
+      expect(isHorizonRateLimitError(new Error('ECONNRESET'))).toBe(false)
+      expect(
+        isHorizonRateLimitError(Object.assign(new Error('Not Found'), { response: { status: 404 } })),
+      ).toBe(false)
+    })
   })
 })

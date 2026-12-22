@@ -140,9 +140,9 @@ function installSeededDb() {
       return { rows: [{ last_trade: newest ? at(newest.ageSeconds) : null }] }
     }
 
-    if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+    if (sql.includes('COUNT(DISTINCT source')) {
       const rows = rowsInWindow(network, pairKey, windowMinutes)
-      const sources = new Set(rows.map(r => r.poolId ?? 'sdex'))
+      const sources = new Set(rows.map(r => r.source))
       return { rows: [{ sources: String(sources.size) }] }
     }
 

@@ -5,10 +5,43 @@ import type { NetworkName } from '../../config'
 export class HorizonRateLimitError extends Error {
   readonly status = 429
 
-  constructor(url: string) {
-    super(`Horizon rate limit persisted after retries for ${new URL(url).pathname}`)
+  constructor(url: string, message?: string) {
+    super(message ?? `Horizon rate limit persisted after retries for ${new URL(url).pathname}`)
     this.name = 'HorizonRateLimitError'
   }
+}
+
+/**
+ * Whether an error from a Horizon call that did NOT go through
+ * `fetchHorizonJson` is a 429 (#635).
+ *
+ * The Stellar SDK's call builder catches the HTTP error and rethrows its own
+ * `NetworkError`: the message is the status *text* ("Too Many Requests", no
+ * 429 in it) and the Horizon problem body rides along as `.response`
+ * (`{ status: 429, title: 'Rate Limit Exceeded', ... }`). A raw HTTP client
+ * error instead carries `.response.status`. Check both shapes, plus the
+ * message, so a rate limit is recognised however it arrives — the runner
+ * categorises by message, and "Too Many Requests" matches none of its
+ * patterns, which is how a 429 used to be retried at full speed.
+ */
+export function isHorizonRateLimitError(err: unknown): boolean {
+  if (err instanceof HorizonRateLimitError) return true
+  if (!err || typeof err !== 'object') return false
+  const e = err as {
+    status?: unknown
+    message?: unknown
+    response?: { status?: unknown; statusCode?: unknown; data?: { status?: unknown } }
+    cause?: unknown
+  }
+  if (e.status === 429) return true
+  if (e.response?.status === 429 || e.response?.statusCode === 429) return true
+  if (e.response?.data?.status === 429) return true
+  // SDK NetworkError: .response is the Horizon problem body itself.
+  const body = e.response as { status?: unknown; title?: unknown } | undefined
+  if (body?.status === 429) return true
+  if (typeof body?.title === 'string' && /rate.?limit/i.test(body.title)) return true
+  if (typeof e.message === 'string' && /429|rate.?limit|too many requests/i.test(e.message)) return true
+  return e.cause !== undefined && e.cause !== err && isHorizonRateLimitError(e.cause)
 }
 
 /**

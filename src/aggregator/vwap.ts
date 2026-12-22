@@ -1,7 +1,7 @@
 import { pgPool } from '../db'
 import { config, type NetworkName } from '../config'
 import type { DecimalFormat } from '../utils/decimals'
-import { getOnChainSources } from '../ingest/venues'
+import { getOnChainSources, getVenueClassification } from '../ingest/venues'
 import { getFailedSources } from '../ingest/sourceFailures'
 
 export const STALENESS_THRESHOLD_SECONDS = 300
@@ -497,16 +497,28 @@ export async function getAggregatedPrice(
   }
   const volume24h = parseFloat(totalVolume24hRaw)
 
-  const sourcesResult = healthyOnChainSources.length === 0
+  // `sources` counts distinct primary venues, not pools (#649): two pools on
+  // one venue are one source, and a venue whose rows carry no pool id is
+  // itself, not "sdex". Aggregator venues (Aquarius, DeFindex) do not count
+  // toward confidence at all: they re-report other venues' liquidity, so
+  // counting one alongside the primaries it routes through would manufacture
+  // independence that is not there — the same rule net volume uses. The
+  // scope stays the healthy on-chain venues that feed this price (#652):
+  // a CEX row cannot raise confidence in a price it did not contribute to,
+  // and a venue recorded as failed is not a source until it answers again.
+  const healthyPrimarySources = healthyOnChainSources.filter(
+    (s) => getVenueClassification(s) === 'primary'
+  )
+  const sourcesResult = healthyPrimarySources.length === 0
     ? { rows: [{ sources: '0' }] }
     : await pgPool.query(
-        `SELECT COUNT(DISTINCT COALESCE(pool_id, 'sdex')) AS sources
+        `SELECT COUNT(DISTINCT source) AS sources
          FROM price_points
          WHERE pair_key = $1
            AND network = $2
            AND source = ANY($3)
            AND COALESCE(observed_at, timestamp) > NOW() - INTERVAL '1 hour'`,
-        [pairKey, network, healthyOnChainSources]
+        [pairKey, network, healthyPrimarySources]
       )
 
   const ammPriceRaw = String(ammSpotResult.rows[0]?.amm_price ?? '0')
