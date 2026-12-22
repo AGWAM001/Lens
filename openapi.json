@@ -6399,7 +6399,8 @@
               {
                 "type": "string"
               }
-            ]
+            ],
+            "nullable": true
           },
           "windowMinutes": {
             "type": "integer"
@@ -6446,7 +6447,7 @@
           },
           "stale": {
             "type": "boolean",
-            "description": "True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds."
+            "description": "True when there is no usable price, only a carry-in observation, or the newest input reaches the staleness threshold."
           },
           "incomplete": {
             "type": "boolean"
