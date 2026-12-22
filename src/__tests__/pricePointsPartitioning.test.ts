@@ -16,6 +16,7 @@ import {
   analyzePartitionPruning,
   DEFAULT_RETENTION_DAYS,
   DEFAULT_PRECREATE_DAYS,
+  parsePricePointsRetentionDays,
 } from '../partitioning/pricePoints'
 
 describe('price_points partitioning and retention', () => {
@@ -163,14 +164,70 @@ describe('price_points partitioning and retention', () => {
         typeof c[0] === 'string' && c[0].includes('DROP TABLE')
       )
       expect(dropCalls.length).toBe(2)
-      expect(dropCalls[0][0]).toMatch(/DROP TABLE IF EXISTS price_points_y2026m09d06/)
-      expect(dropCalls[1][0]).toMatch(/DROP TABLE IF EXISTS price_points_y2026m09d15/)
+      expect(dropCalls[0][0]).toMatch(/DROP TABLE IF EXISTS "price_points_y2026m09d06"/)
+      expect(dropCalls[1][0]).toMatch(/DROP TABLE IF EXISTS "price_points_y2026m09d15"/)
 
       // CRITICAL ACCEPTANCE CRITERIA: Verify NO DELETE query was issued on price_points
       const deleteCalls = mockQuery.mock.calls.filter(c =>
         typeof c[0] === 'string' && c[0].toUpperCase().includes('DELETE FROM PRICE_POINTS')
       )
       expect(deleteCalls.length).toBe(0)
+    })
+
+    it('never drops an expired partition that still holds raw rows (#754)', async () => {
+      const fixedNow = new Date('2026-10-16T12:00:00.000Z')
+      vi.useFakeTimers()
+      vi.setSystemTime(fixedNow)
+
+      // Both partitions are expired. The September one still holds rows that
+      // were never rolled up/pruned; the other is empty.
+      mockQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes('inhrelid')) {
+          return {
+            rows: [
+              { partition_name: 'price_points_y2026m09d06' },
+              { partition_name: 'price_points_y2026m09d07' },
+            ],
+          }
+        }
+        if (sql.includes('EXISTS')) {
+          return { rows: [{ has_rows: sql.includes('price_points_y2026m09d06') }] }
+        }
+        return { rows: [] }
+      })
+
+      const result = await dropExpiredPricePointsPartitions({ query: mockQuery } as any, 30)
+      vi.useRealTimers()
+
+      expect(result.dropped).toEqual(['price_points_y2026m09d07'])
+      expect(result.retained).toEqual(['price_points_y2026m09d06'])
+      expect(result.retainedWithRows).toEqual(['price_points_y2026m09d06'])
+      const dropCalls = mockQuery.mock.calls.filter(c =>
+        typeof c[0] === 'string' && c[0].includes('DROP TABLE')
+      )
+      expect(dropCalls).toHaveLength(1)
+      expect(dropCalls[0][0]).not.toContain('price_points_y2026m09d06')
+    })
+  })
+
+  describe('3b. PRICE_POINTS_RETENTION_DAYS parsing (#754)', () => {
+    it('defaults when unset or empty', () => {
+      expect(parsePricePointsRetentionDays(undefined)).toBe(DEFAULT_RETENTION_DAYS)
+      expect(parsePricePointsRetentionDays('')).toBe(DEFAULT_RETENTION_DAYS)
+      expect(parsePricePointsRetentionDays('  ')).toBe(DEFAULT_RETENTION_DAYS)
+    })
+
+    it('accepts a positive number', () => {
+      expect(parsePricePointsRetentionDays('30')).toBe(30)
+      expect(parsePricePointsRetentionDays(' 14 ')).toBe(14)
+    })
+
+    it('rejects values that are not a positive number at start-up', () => {
+      for (const raw of ['0', '-1', 'abc', '30abc', 'NaN', 'Infinity']) {
+        expect(() => parsePricePointsRetentionDays(raw), raw).toThrow(
+          /PRICE_POINTS_RETENTION_DAYS must be a positive number/
+        )
+      }
     })
   })
 

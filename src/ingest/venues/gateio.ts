@@ -10,6 +10,7 @@
  * Issue: #216
  */
 
+import { createHash } from 'node:crypto'
 import { config, activeNetwork, type NetworkName } from '../../config'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -154,7 +155,8 @@ export async function fetchGateioTicker(
       last,
       baseVolume,
       quoteVolume,
-      timestamp: new Date(),
+      // The tickers endpoint returns no time field; never invent one.
+      timestamp: null,
     }
   } catch (err) {
     log.error({ symbol, err }, 'failed to fetch Gate.io ticker')
@@ -217,6 +219,18 @@ export function deriveGateioPricePoints(
   if (ticker.last <= 0) return []
 
   const now = new Date()
+  // A ticker is a quote, not a trade: zero volume, and a content-derived
+  // identity so an unchanged quote is absorbed by the unique index.
+  const identity = [
+    pair.pairKey,
+    `${pair.assetA.code}/${pair.assetB.code}`,
+    GATEIO_SOURCE_NAME,
+    String(ticker.last),
+    String(ticker.bid),
+    String(ticker.ask),
+    String(ticker.baseVolume), String(ticker.quoteVolume),
+  ].join('|')
+  const eventId = `gateio-${createHash('sha256').update(identity).digest('hex')}`
   return [
     {
       network,
@@ -225,12 +239,13 @@ export function deriveGateioPricePoints(
       pairKey: pair.pairKey,
       source: GATEIO_SOURCE_NAME,
       price: ticker.last,
-      baseVolume: ticker.baseVolume,
-      counterVolume: ticker.quoteVolume,
+      baseVolume: 0,
+      counterVolume: 0,
       ledger: 0,
       observedAt: now,
-      sourceTime: ticker.timestamp,
-      timestamp: ticker.timestamp,
+      sourceTime: null,
+      timestamp: now,
+      eventId,
     },
   ]
 }
@@ -251,7 +266,7 @@ export async function ingestGateioPair(
   const points = deriveGateioPricePoints(ticker, pair, network)
   if (points.length === 0) return
 
-  await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network)
+  await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network, undefined, false)
 }
 
 export interface GateioAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omit<CexAdapter, 'source'> {
@@ -262,7 +277,7 @@ export const gateioAdapter: GateioAdapter = {
   name: GATEIO_VENUE_NAME,
   kind: gateioVenueDescription.kind,
   source: GATEIO_SOURCE_NAME,
-  sourceTimeCapability: { status: 'provided', semantic: 'exchange_timestamp' },
+  sourceTimeCapability: { status: 'unavailable' },
   classification: 'primary',
   type: 'Order Book',
   description: 'Gate.io centralized spot exchange',
@@ -288,7 +303,7 @@ export const gateioAdapter: GateioAdapter = {
   },
 
   async write(points: VenuePricePoint[], _target: WatchedPair, pair: WatchedPair, network: NetworkName): Promise<void> {
-    await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network)
+    await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network, undefined, false)
   },
 
   async ingestPair(pair: WatchedPair, network: NetworkName, signal?: AbortSignal): Promise<void> {

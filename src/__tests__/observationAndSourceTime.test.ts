@@ -31,6 +31,7 @@ import { aquariusAdapter, deriveAquariusPricePoints } from '../ingest/venues/aqu
 import { startVenueAdapter } from '../ingest/venues/runner'
 import type { VenueAdapter } from '../ingest/venues/types'
 import { MockCexAdapter } from '../ingest/cex/mock'
+import { allVenueAdapters } from '../ingest/venues'
 import { registerCandleRoutes } from '../routes/candles'
 import type { WatchedPair } from '../types'
 
@@ -100,6 +101,61 @@ describe('Observation and Source Time Separation (#240)', () => {
     })
   })
 
+  describe('1b. Every unavailable adapter derives sourceTime: null', () => {
+    it('produces null sourceTime for every registered unavailable adapter', async () => {
+      const xlmSac = 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA'
+      const usdcSac = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
+      const phoenixPool = 'CBHCRSVX3ZZ7EGTSYMKPEFGZNWRVCSESQR3UABET4MIW52N4EVU6BIZX'
+      const circleUsdc = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+      const phoenixPair: WatchedPair = {
+        pairKey: `USDC:${circleUsdc}/XLM`,
+        assetA: { code: 'USDC', issuer: circleUsdc },
+        assetB: { code: 'XLM', issuer: null },
+      }
+      const fixtures: Record<string, { raw: any; target: any; pair: WatchedPair; network: 'testnet' | 'mainnet' }> = {
+        Soroswap: {
+          raw: [100_000_000n, 10_000_000n],
+          target: { poolAddress: 'CBXYZ123', tokenA: { address: 'CA1', symbol: 'XLM', name: 'Stellar Lumens', decimals: 7 }, tokenB: { address: 'CA2', symbol: 'USDC', name: 'USD Coin', decimals: 7 } },
+          pair: dummyPair,
+          network: 'testnet',
+        },
+        Aquarius: {
+          raw: [{ pool_hash: 'aquarius-pool-1', reserves: ['1000.0', '150.0'] }],
+          target: [{ pool_hash: 'aquarius-pool-1', reserves: ['1000.0', '150.0'] }],
+          pair: dummyPair,
+          network: 'testnet',
+        },
+        Phoenix: {
+          raw: { poolAddress: phoenixPool, tokenAAddress: xlmSac, tokenBAddress: usdcSac, reserveA: 101_994_201_611n, reserveB: 18_279_155_744n },
+          target: { poolAddress: phoenixPool, tokenAAddress: xlmSac, tokenBAddress: usdcSac },
+          pair: phoenixPair,
+          network: 'mainnet',
+        },
+        'Gate.io': {
+          raw: { pair: 'XLM/USDT', bid: 0.14, ask: 0.15, last: 0.145, baseVolume: 1, quoteVolume: 1, timestamp: null },
+          target: { pairKey: 'XLM/USDT', assetA: { code: 'XLM', issuer: null }, assetB: { code: 'USDT', issuer: null } },
+          pair: { pairKey: 'XLM/USDT', assetA: { code: 'XLM', issuer: null }, assetB: { code: 'USDT', issuer: null } },
+          network: 'testnet',
+        },
+        Blend: { raw: [], target: [], pair: dummyPair, network: 'testnet' },
+        DeFindex: { raw: {}, target: '', pair: dummyPair, network: 'testnet' },
+      }
+
+      const unavailable = allVenueAdapters.filter((a) => a.sourceTimeCapability.status === 'unavailable')
+      expect(unavailable.map((a) => a.name)).toEqual(
+        expect.arrayContaining(['Soroswap', 'Aquarius', 'Phoenix', 'Gate.io', 'Blend', 'DeFindex']),
+      )
+      for (const adapter of unavailable) {
+        const fixture = fixtures[adapter.name]
+        expect(fixture, `no fixture for unavailable adapter ${adapter.name}`).toBeDefined()
+        const points = await adapter.derive(fixture.raw, fixture.target, fixture.pair, fixture.network)
+        for (const point of points) {
+          expect(point.sourceTime, `${adapter.name} must not fabricate sourceTime`).toBeNull()
+        }
+      }
+    })
+  })
+
   describe('2. Source with Native Timestamp (SDEX & AMM trades, CEX tickers)', () => {
     it('SDEX trade populates observedAt as wall-clock and sourceTime as Horizon ledger_close_time', () => {
       const ledgerCloseIso = '2026-03-01T10:00:00.000Z'
@@ -150,8 +206,8 @@ describe('Observation and Source Time Separation (#240)', () => {
 
       expect(ticker).not.toBeNull()
       expect(ticker!.timestamp).toBeInstanceOf(Date)
-      expect(ticker!.timestamp.getTime()).toBeGreaterThanOrEqual(before)
-      expect(ticker!.timestamp.getTime()).toBeLessThanOrEqual(after)
+      expect(ticker!.timestamp!.getTime()).toBeGreaterThanOrEqual(before)
+      expect(ticker!.timestamp!.getTime()).toBeLessThanOrEqual(after)
       expect(mockCex.sourceTimeCapability.status).toBe('provided')
       expect(mockCex.sourceTimeCapability.semantic).toBe('exchange_timestamp')
     })

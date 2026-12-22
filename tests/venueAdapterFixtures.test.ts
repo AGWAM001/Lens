@@ -142,7 +142,9 @@ describe('recorded venue fixtures', () => {
     const usdcSac = new Asset('USDC', CIRCLE_USDC_MAINNET).contractId(Networks.PUBLIC)
 
     const out = await withVenueFixtures(fixture, async () => {
-      const pools = await fetchPoolsFromFactory(net.soroswap.factoryAddress, xlmSac, usdcSac, 'mainnet')
+      const found = await fetchPoolsFromFactory(net.soroswap.factoryAddress, xlmSac, usdcSac, 'mainnet')
+      if (!found.ok) throw found.error
+      const pools = found.data
       const reserves = await fetchPoolReserves(pools[0], 'mainnet')
       const decimals = [await fetchTokenDecimals(xlmSac, 'mainnet'), await fetchTokenDecimals(usdcSac, 'mainnet')]
       return { pools, reserves, decimals }

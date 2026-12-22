@@ -10,6 +10,7 @@
  * Issue: #216
  */
 
+import { createHash } from 'node:crypto'
 import { config, activeNetwork, type NetworkName } from '../../config'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -146,7 +147,7 @@ export async function fetchKuCoinTicker(
     const bid = json.data.bestBid ? parseFloat(json.data.bestBid) : last
     const ask = json.data.bestAsk ? parseFloat(json.data.bestAsk) : last
     const baseVolume = json.data.size ? parseFloat(json.data.size) : 0
-    const timestamp = json.data.time ? new Date(json.data.time) : new Date()
+    const timestamp = json.data.time ? new Date(json.data.time) : null
 
     return {
       pair: `${base.toUpperCase()}/${quote.toUpperCase()}`,
@@ -219,6 +220,18 @@ export function deriveKuCoinPricePoints(
   if (ticker.last <= 0) return []
 
   const now = new Date()
+  // A ticker is a quote, not a trade: zero volume, and a content-derived
+  // identity so an unchanged quote is absorbed by the unique index.
+  const identity = [
+    pair.pairKey,
+    `${pair.assetA.code}/${pair.assetB.code}`,
+    KUCOIN_SOURCE_NAME,
+    ticker.timestamp ? ticker.timestamp.toISOString() : '',
+    String(ticker.last),
+    String(ticker.bid),
+    String(ticker.ask),
+  ].join('|')
+  const eventId = `kucoin-${createHash('sha256').update(identity).digest('hex')}`
   return [
     {
       network,
@@ -227,12 +240,13 @@ export function deriveKuCoinPricePoints(
       pairKey: pair.pairKey,
       source: KUCOIN_SOURCE_NAME,
       price: ticker.last,
-      baseVolume: ticker.baseVolume,
-      counterVolume: ticker.quoteVolume,
+      baseVolume: 0,
+      counterVolume: 0,
       ledger: 0,
       observedAt: now,
       sourceTime: ticker.timestamp,
-      timestamp: ticker.timestamp,
+      timestamp: ticker.timestamp ?? now,
+      eventId,
     },
   ]
 }
@@ -253,7 +267,7 @@ export async function ingestKuCoinPair(
   const points = deriveKuCoinPricePoints(ticker, pair, network)
   if (points.length === 0) return
 
-  await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network)
+  await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network, undefined, false)
 }
 
 export interface KuCoinAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omit<CexAdapter, 'source'> {
@@ -290,7 +304,7 @@ export const kucoinAdapter: KuCoinAdapter = {
   },
 
   async write(points: VenuePricePoint[], _target: WatchedPair, pair: WatchedPair, network: NetworkName): Promise<void> {
-    await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network)
+    await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network, undefined, false)
   },
 
   async ingestPair(pair: WatchedPair, network: NetworkName, signal?: AbortSignal): Promise<void> {

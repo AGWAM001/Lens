@@ -209,6 +209,9 @@ describe('Coinbase venue cycle against a stubbed exchange (#644)', () => {
     expect(requests.every(url => url.startsWith('https://coinbase.test/'))).toBe(true)
     expect(requests).toContain('https://coinbase.test/products/XLM-USD/ticker')
     expect(globalThis.fetch).not.toHaveBeenCalled()
+    // Off-chain: the quote is stored but not pushed to price streams or webhooks (#848).
+    expect(mocks.publishPriceUpdate).not.toHaveBeenCalled()
+    expect(mocks.dispatchPriceUpdate).not.toHaveBeenCalled()
   })
 
   it('requests the listed product and inverts it when the pair is configured the other way round', async () => {

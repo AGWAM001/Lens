@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Lens API",
-    "description": "Unified Stellar price API aggregating SDEX + AMM prices.\nEvery route is served under the `/v1` version segment; the versioned path is the canonical one documented here. The same routes also answer at their unversioned paths as deprecated aliases so pre-`/v1` integrations keep working — those responses carry `Deprecation` and `Link` headers pointing at the successor. See `docs/api-versioning.md` for the retirement policy.\nCache policy: every route sends a deliberate `Cache-Control` response header. Live prices (`/price/*`) are `public, max-age=30`; aggregates (`/price/*/history`, `/price/twap/*`, `/price/vwap/*`, `/prices/history`, `/compare/*`, `/spreads/*`) are `public, max-age=60`; slower-moving views (`/volumes/*`, `/screener`, `/basket`) are `public, max-age=120`; reference data that changes rarely (`/pairs`, `/pools`, `/benchmark/*`) is `public, max-age=300`; the discovery document is `public, max-age=3600`. `/candles` for a closed historical window (its `to` at least one full interval in the past) is *probably* immutable — backfill can rewrite history — so it is `public, max-age=3600, stale-while-revalidate=86400`; the still-forming window is `public, max-age=60`. Every `public` response also sends `Vary: x-network`, because the Stellar network can come from the `x-network` header (not part of the URL cache key). Routes behind the x402 payment gate use `private` instead of `public` when x402 is configured, so a shared cache never serves paid content for free. Per-caller responses (`/usage/me`), operator routes (`/admin/*`), mutations and error responses are `no-store` and must never sit in a shared cache.\nData Quality Guarantees: see `docs/data-quality.md` for explicit SLAs and guarantees on freshness (e.g. 300s staleness bound), completeness, precision (PostgreSQL Decimal(36,18) and negotiated string serialization), and multi-venue coverage across SDEX, Stellar AMM, Soroswap, and Aquarius.",
+    "description": "Unified Stellar price API aggregating SDEX + AMM prices.\nEvery route is served under the `/v1` version segment; the versioned path is the canonical one documented here. The same routes also answer at their unversioned paths as deprecated aliases so pre-`/v1` integrations keep working — those responses carry `Deprecation` and `Link` headers pointing at the successor. See `docs/api-versioning.md` for the retirement policy.\nCache policy: every route sends a deliberate `Cache-Control` response header. `/status` and `/venues/registry` are `public, max-age=15`. Live prices and order books (`/price/*`, `/premium/*`, `/book/*`, `/impact/*`) are `public, max-age=30`; aggregates (`/price/*/history`, `/price/twap/*`, `/price/vwap/*`, `/prices/history`, `/compare/*`, `/spreads/*`, `/movers`, `/pegs`, `/dispersion*`, `/correlation`) are `public, max-age=60`; slower-moving views (`/volumes/*`, `/screener`, `/basket`, `/tvl`, `/snapshot`, `/venues`, `/rates*`) are `public, max-age=120`; reference data that changes rarely (`/pairs`, `/pools`, `/benchmark/*`, `/discovery/search`) is `public, max-age=300`; the discovery and payment documents (`/discovery/resources`, `/supported`) and asset metadata are `public, max-age=3600`. `/candles` for a closed historical window (its `to` at least one full interval in the past) is *probably* immutable — backfill can rewrite history — so it is `public, max-age=3600, stale-while-revalidate=86400`; the still-forming window is `public, max-age=60`. Every `public` response also sends `Vary: x-network`, because the Stellar network can come from the `x-network` header (not part of the URL cache key). Routes behind the x402 payment gate use `private` instead of `public` when x402 is configured, so a shared cache never serves paid content for free. Per-caller responses (`/usage`, `/usage/me`), operator routes (`/admin/*`), health probes (`/live`, `/ready`), `/graphql`, `/graphiql`, `/metrics`, `/ws`, mutations and error responses are `no-store` and must never sit in a shared cache. Every other registered GET route has a named policy; one deliberately-no-store list in `src/middleware/cachePolicy.ts` guards against new routes falling through by accident.\nData Quality Guarantees: see `docs/data-quality.md` for explicit SLAs and guarantees on freshness (e.g. 300s staleness bound), completeness, precision (PostgreSQL Decimal(36,18) and negotiated string serialization), and multi-venue coverage across SDEX, Stellar AMM, Soroswap, and Aquarius.",
     "version": "0.1.0",
     "license": {
       "name": "MIT",
@@ -206,7 +206,7 @@
             "name": "history",
             "in": "query",
             "required": false,
-            "description": "Return historical time series of TVL when true",
+            "description": "Return historical time series of TVL when true. Must be `true` or `false`; any other value is rejected with 400.",
             "schema": {
               "type": "boolean",
               "default": false
@@ -216,9 +216,11 @@
             "name": "window",
             "in": "query",
             "required": false,
-            "description": "Historical lookback window in hours (default 24). When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used.",
+            "description": "Historical lookback window in whole hours (default 24). Must be an integer from 1 to 8760; anything else is rejected with 400. When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used.",
             "schema": {
-              "type": "string",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8760,
               "default": 24
             }
           }
@@ -253,6 +255,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid parameters"
           }
         }
       }
@@ -1481,7 +1486,7 @@
         "x-example": "GET /prices/history?pair=XLM/USDC&interval=1m&network=testnet",
         "x-order": 35,
         "x-category": "Historical Trends & Robust Averages",
-        "description": "Returns minute-resolution price snapshots for a pair over [from, to], optionally aggregated into 5m or 1h buckets, with exact numeric arithmetic in the database so a sum does not depend on row order. Snapshots are retained for ~30 days. Paginated with the shared keyset convention: ordered by bucket start time ascending, default limit 1000, maximum 10000 points. With format=csv the pagination envelope travels in the X-Next-Cursor and X-Has-More response headers; with format=json it is in the body. Gated by x402 (matches the /price prefix).",
+        "description": "Returns minute-resolution price snapshots for a pair over [from, to], optionally aggregated into 5m or 1h buckets, with exact numeric arithmetic in the database so a sum does not depend on row order. Snapshots are retained for ~30 days. Paginated with the shared keyset convention: ordered by bucket start time ascending, default limit 1000, maximum 10000 points. With format=csv the pagination envelope travels in the X-Next-Cursor and X-Has-More response headers; with format=json it is in the body. When known gaps overlap the window, format=json adds incomplete and gaps to the body, while format=csv carries the bounded declaration in the X-Incomplete, X-Gap-Count, X-First-Gap and X-Last-Gap headers. Gated by x402 (matches the /price prefix).",
         "security": [
           {
             "x402": []
@@ -1599,6 +1604,36 @@
                     "true",
                     "false"
                   ]
+                }
+              },
+              "X-Incomplete": {
+                "description": "Present as `true` on a CSV response whose window overlaps one or more known gaps in the data. Absent when the window is complete.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              },
+              "X-Gap-Count": {
+                "description": "Number of known gaps overlapping the CSV window.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "X-First-Gap": {
+                "description": "ISO 8601 start time of the earliest overlapping gap.",
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "X-Last-Gap": {
+                "description": "ISO 8601 end time of the latest overlapping gap.",
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
                 }
               }
             },
@@ -4581,7 +4616,7 @@
     },
     "headers": {
       "CacheControl": {
-        "description": "Per-route cache policy (see \"Cache policy\" in the API description). Every route sends a deliberate `Cache-Control`: live prices `public, max-age=30`; aggregates `public, max-age=60`; `/pairs` and `/pools` `public, max-age=300`; closed candle windows `public, max-age=86400`; per-caller, operator and error responses `no-store`.",
+        "description": "Per-route cache policy (see \"Cache policy\" in the API description). Every route sends a deliberate `Cache-Control`: `/status` and `/venues/registry` `public, max-age=15`; live prices and order books `public, max-age=30`; aggregates `public, max-age=60`; slower-moving views `public, max-age=120`; `/pairs`, `/pools` and `/benchmark/*` `public, max-age=300`; discovery, payment documents and asset metadata `public, max-age=3600`; closed candle windows `public, max-age=3600, stale-while-revalidate=86400`; per-caller, operator, `/live`, `/ready`, `/graphql`, `/metrics`, `/ws` and error responses `no-store`.",
         "schema": {
           "type": "string",
           "example": "public, max-age=300"

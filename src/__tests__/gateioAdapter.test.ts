@@ -27,6 +27,7 @@ import {
   fetchGateioTicker,
   fetchGateioOrderBook,
   ingestGateioPair,
+  deriveGateioPricePoints,
   getGateioCredentials,
   hasGateioCredentials,
   _resetLastPrice,
@@ -147,11 +148,14 @@ describe('Gate.io Adapter - Network & Writing', () => {
           pairKey: 'XLM/USDT',
           source: 'Gate.io',
           price: 0.145,
-          baseVolume: 25000,
+          baseVolume: 0,
         }),
       ]),
       'testnet'
     )
+    // Off-chain venue: no price-stream or webhook event (#848).
+    expect(mocks.publishPriceUpdate).not.toHaveBeenCalled()
+    expect(mocks.dispatchPriceUpdate).not.toHaveBeenCalled()
 
     // Test with mainnet
     mocks.upsertPricePoints.mockClear()
@@ -163,7 +167,7 @@ describe('Gate.io Adapter - Network & Writing', () => {
           pairKey: 'XLM/USDT',
           source: 'Gate.io',
           price: 0.145,
-          baseVolume: 25000,
+          baseVolume: 0,
         }),
       ]),
       'mainnet'
@@ -190,6 +194,42 @@ describe('Gate.io Adapter - Network & Writing', () => {
   })
 })
 
+describe('Gate.io Adapter - Ticker quotes and identity (#642)', () => {
+  const ticker = {
+    pair: 'XLM/USDT',
+    bid: 0.1445,
+    ask: 0.1455,
+    last: 0.145,
+    baseVolume: 25000,
+    quoteVolume: 3625,
+    timestamp: null,
+  }
+
+  it('100 polls of an unchanged ticker give one identity and zero volume', () => {
+    const points = Array.from({ length: 100 }, () => deriveGateioPricePoints(ticker, mockPair, 'testnet')[0])
+    expect(new Set(points.map((p) => p.eventId)).size).toBe(1)
+    expect(points.reduce((sum, p) => sum + p.baseVolume, 0)).toBe(0)
+    expect(points.reduce((sum, p) => sum + p.counterVolume, 0)).toBe(0)
+  })
+
+  it('a changed quote gets a distinct content-derived id', () => {
+    const unchanged = deriveGateioPricePoints(ticker, mockPair, 'testnet')[0]
+    const changed = deriveGateioPricePoints({ ...ticker, last: 0.146 }, mockPair, 'testnet')[0]
+    expect(changed.eventId).not.toBe(unchanged.eventId)
+    expect(changed.baseVolume).toBe(0)
+  })
+
+  it('ticker rows do not move the pair VWAP', () => {
+    const tickerRows = Array.from({ length: 100 }, () => deriveGateioPricePoints(ticker, mockPair, 'testnet')[0])
+    const onChain = { price: 0.1, baseVolume: 100 }
+    const rows = [onChain, ...tickerRows]
+    const vwap =
+      rows.reduce((sum, p) => sum + p.price * p.baseVolume, 0) /
+      rows.reduce((sum, p) => sum + p.baseVolume, 0)
+    expect(vwap).toBeCloseTo(0.1)
+  })
+})
+
 describe('Gate.io Adapter - CexAdapter & VenueAdapter Interface Contract', () => {
   it('satisfies CexAdapter interface and is registered in CEX registry', () => {
     expect(typeof gateioAdapter.name).toBe('string')
@@ -212,6 +252,19 @@ describe('Gate.io Adapter - CexAdapter & VenueAdapter Interface Contract', () =>
     expect(typeof gateioAdapter.derive).toBe('function')
     expect(typeof gateioAdapter.write).toBe('function')
     expect(typeof gateioAdapter.ingestPair).toBe('function')
+  })
+
+  it('declares no source time and never stores a local-clock sourceTime', async () => {
+    expect(gateioAdapter.sourceTimeCapability).toEqual({ status: 'unavailable' })
+    process.env.GATEIO_API_KEY = 'test-key'
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [{ currency_pair: 'XLM_USDT', last: '0.145' }],
+    })
+    const ticker = await gateioAdapter.fetchTicker('XLM', 'USDT')
+    expect(ticker?.timestamp).toBeNull()
+    const [point] = deriveGateioPricePoints(ticker!, mockPair, 'testnet')
+    expect(point.sourceTime).toBeNull()
   })
 
   it('fetches order book snapshots with depth clamping', async () => {

@@ -287,7 +287,7 @@ export interface paths {
         };
         /**
          * Get historical 1-minute price snapshots
-         * @description Returns minute-resolution price snapshots for a pair over [from, to], optionally aggregated into 5m or 1h buckets, with exact numeric arithmetic in the database so a sum does not depend on row order. Snapshots are retained for ~30 days. Paginated with the shared keyset convention: ordered by bucket start time ascending, default limit 1000, maximum 10000 points. With format=csv the pagination envelope travels in the X-Next-Cursor and X-Has-More response headers; with format=json it is in the body. Gated by x402 (matches the /price prefix).
+         * @description Returns minute-resolution price snapshots for a pair over [from, to], optionally aggregated into 5m or 1h buckets, with exact numeric arithmetic in the database so a sum does not depend on row order. Snapshots are retained for ~30 days. Paginated with the shared keyset convention: ordered by bucket start time ascending, default limit 1000, maximum 10000 points. With format=csv the pagination envelope travels in the X-Next-Cursor and X-Has-More response headers; with format=json it is in the body. When known gaps overlap the window, format=json adds incomplete and gaps to the body, while format=csv carries the bounded declaration in the X-Incomplete, X-Gap-Count, X-First-Gap and X-Last-Gap headers. Gated by x402 (matches the /price prefix).
          */
         get: operations["getPriceSnapshots"];
         put?: never;
@@ -2290,7 +2290,7 @@ export interface components {
     };
     requestBodies: never;
     headers: {
-        /** @description Per-route cache policy (see "Cache policy" in the API description). Every route sends a deliberate `Cache-Control`: live prices `public, max-age=30`; aggregates `public, max-age=60`; `/pairs` and `/pools` `public, max-age=300`; closed candle windows `public, max-age=86400`; per-caller, operator and error responses `no-store`. */
+        /** @description Per-route cache policy (see "Cache policy" in the API description). Every route sends a deliberate `Cache-Control`: `/status` and `/venues/registry` `public, max-age=15`; live prices and order books `public, max-age=30`; aggregates `public, max-age=60`; slower-moving views `public, max-age=120`; `/pairs`, `/pools` and `/benchmark/*` `public, max-age=300`; discovery, payment documents and asset metadata `public, max-age=3600`; closed candle windows `public, max-age=3600, stale-while-revalidate=86400`; per-caller, operator, `/live`, `/ready`, `/graphql`, `/metrics`, `/ws` and error responses `no-store`. */
         CacheControl: string;
     };
     pathItems: never;
@@ -2394,10 +2394,10 @@ export interface operations {
             query?: {
                 /** @description Stellar network to answer for — `testnet` or `mainnet`. Defaults to this instance's configured `STELLAR_NETWORK`. An unrecognised value is rejected with 400. DB-backed reads are currently served from whichever network this instance indexes, even when another is requested. */
                 network?: components["parameters"]["NetworkQuery"];
-                /** @description Return historical time series of TVL when true */
+                /** @description Return historical time series of TVL when true. Must be `true` or `false`; any other value is rejected with 400. */
                 history?: boolean;
-                /** @description Historical lookback window in hours (default 24). When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used. */
-                window?: string;
+                /** @description Historical lookback window in whole hours (default 24). Must be an integer from 1 to 8760; anything else is rejected with 400. When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used. */
+                window?: number;
             };
             header?: never;
             path?: never;
@@ -2422,6 +2422,13 @@ export interface operations {
                         uptimeSeconds: number;
                     };
                 };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3031,6 +3038,14 @@ export interface operations {
                     "X-Next-Cursor"?: string;
                     /** @description 'true' when another page exists, 'false' otherwise. */
                     "X-Has-More"?: "true" | "false";
+                    /** @description Present as `true` on a CSV response whose window overlaps one or more known gaps in the data. Absent when the window is complete. */
+                    "X-Incomplete"?: "true";
+                    /** @description Number of known gaps overlapping the CSV window. */
+                    "X-Gap-Count"?: number;
+                    /** @description ISO 8601 start time of the earliest overlapping gap. */
+                    "X-First-Gap"?: string;
+                    /** @description ISO 8601 end time of the latest overlapping gap. */
+                    "X-Last-Gap"?: string;
                     [name: string]: unknown;
                 };
                 content: {

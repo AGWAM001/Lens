@@ -20,9 +20,52 @@ All 19 tables mapped in `prisma/schema.prisma` (`@@map`) are listed below, group
 | `quarantined_price_points` | Price point rejected by ingest plausibility checks, with reference median and rejection metadata | `src/db.ts` (`insertPricePoints` via `partitionPricePointsByPlausibility` in `src/ingest/plausibility.ts`) | None (audit/forensics table) | PK `id` (`uuid`); Indexes `(network, pair_key, timestamp DESC)`, `(network, pair_key, quarantined_at DESC)` | Yes | None |
 | `pool_snapshots` | Point-in-time reserve, spot price, share count, and fee snapshot for a Stellar liquidity pool | `src/ingest/venues/amm.ts` | `src/aggregator/bestRoute.ts`, `src/aggregator/vwap.ts`, `src/pricing/depth.ts`, `src/routes/book.ts`, `src/routes/pools.ts`, `src/routes/snapshot.ts`, `src/routes/tvl.ts`, `src/services/screener.ts` | PK `(id, timestamp)`; Index `(network, pool_id, timestamp DESC)` | Yes | Opt-in (`POOL_SNAPSHOT_RETENTION_ENABLED=true`, off by default): `src/jobs/poolSnapshotRetention.ts` prunes rows >30 days (`POOL_SNAPSHOT_RETENTION_DAYS`) in paused, capped batches, always keeping each pool's newest row (hourly BullMQ/fallback) |
 | `lending_rates` | Point-in-time Blend pool supply/borrow APY, utilization, and TVL observation per asset | `src/db.ts` (`insertLendingRates`, called from `src/ingest/venues/blend.ts`) | `src/db.ts`, `src/routes/rates.ts` | PK `(id, timestamp)`; Indexes `(network, asset, timestamp DESC)`, `(network, asset, venue, timestamp DESC)`, `(network, pool_id, asset, timestamp DESC)` | Yes | `src/jobs/lendingRateRetention.ts` prunes rows >30 days (`RATE_RETENTION_DAYS`, hourly BullMQ/fallback) |
-| `price_aggregates` | Pre-computed OHLCV + VWAP candle/window rollup for a pair (`1m`, `5m`, `1h`, `24h`) | `src/jobs/aggregateRefresh.ts`, `src/jobs/pricePointsRetention.ts` | `src/api/rest.ts`, `src/api/graphql.ts`, `src/services/screener.ts` | PK `(network, pair_key, window, bucket)` | Yes | None (rollup target preserving long-term OHLCV/VWAP history) |
+| `price_aggregates` | Pre-computed OHLCV + VWAP candle/window rollup for a pair (`1m`, `5m`, `1h`, `24h`) | `src/jobs/aggregateRefresh.ts`, `src/jobs/pricePointsRetention.ts` | `src/api/rest.ts`, `src/api/graphql.ts`, `src/services/screener.ts` | PK `(network, pair_key, window, bucket)` | Yes | `src/jobs/priceAggregatesRetention.ts` prunes past horizon/floor, keeping hour-aligned `1h` rows (see Retention policy below) |
 | `price_snapshots` | Periodic spot price snapshot (`spot_price` / `vwap`) taken by the snapshot ingester | `src/ingest/snapshot.ts` | `src/api/history.ts` | PK `(network, pair, ts)`; Index `(network, pair, ts)` | Yes | `src/jobs/snapshotRetention.ts` prunes rows >30 days (`SNAPSHOT_RETENTION_DAYS`, hourly BullMQ/fallback) |
 | `indexer_state` | Horizon ledger and paging cursor watermark for resilient ingestion restarts | `src/db.ts` (`getIndexerState`, `updateIndexerState`) | `src/db.ts`, `src/api/rest.ts` | PK `(network, id)` | Yes | Single/bounded watermark row per `(network, id)` |
+
+## Retention policy (#691)
+
+Every table here is append/upsert-only at ingest time, so each one is bounded by
+a job rather than by a workload. The operational half — settings, what you see
+when a prune stops running, Redis-down behaviour — is in
+[`docs/RUNBOOK.md` §1a](RUNBOOK.md#1a-data-retention-policy); this section
+records the schema-level facts the jobs are written against.
+
+| Table | Written by | Row that appears unprompted | Bounded by |
+|---|---|---|---|
+| `price_points` | venue ingesters | one row per trade | `pricePointsRetention.ts` (rollup, then prune past `PRICE_POINTS_RETENTION_DAYS`) + `pricePointsPartitionJob.ts` |
+| `price_snapshots` | snapshot ingester | 1 row/pair/network/minute | `snapshotRetention.ts` |
+| `lending_rates` | rate ingesters | 1 row/pair/update | `lendingRateRetention.ts` |
+| `price_aggregates` | `aggregateRefresh.ts` | **4 rows/pair/network/minute** | `priceAggregatesRetention.ts` |
+
+`price_aggregates` is the one that grows without anyone asking. Its primary key
+is `[network, pair_key, window, bucket]` and the refresher upserts all four
+windows (`1m`, `5m`, `1h`, `24h`) every minute with `bucket` set to the current
+minute — four new keys per minute per pair per network, 172,800 rows per pair per
+month, with nothing removing any of them.
+
+The retention job deletes a row only when it is older than the retention
+horizon, **and** older than the newest-`N` floor of its own
+`(network, pair_key, window)` series, **and** not an hour-aligned `1h` row:
+
+- The series floor exists because `bucket` is a `timestamp(3) without time
+  zone` and the history route imposes no time predicate of its own
+  (`ORDER BY bucket DESC LIMIT n`): a page is by definition the newest `n` rows
+  of the series, so the newest `N` rows of every series are kept whatever their
+  age and no request can tell that a prune happened. `N` defaults to
+  `HISTORY_MAX_LIMIT` (1000) and a test asserts the two stay equal.
+- The hour-aligned `1h` rows are the long-term record. `rollupOldPricePoints`
+  writes one per `(network, pair_key, hour)` from the raw `price_points` it is
+  about to delete, under `ON CONFLICT (network, pair_key, window, bucket) DO
+  UPDATE` — after 30 days that row is the only surviving copy of that hour, and
+  it shares its primary key with the refresher's top-of-hour `1h` row, so the
+  hourly series is one row per hour, kept forever (24/pair/day, versus the
+  5,760/pair/day minute rows above it).
+
+No migration is needed for this: the job deletes rows through the existing
+primary key, and `FOR UPDATE SKIP LOCKED` keeps a batch's locks inside one
+series so the refresher never waits on the prune.
 
 ### Configuration, Auth & Discovery
 

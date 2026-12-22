@@ -88,6 +88,8 @@ npx @modelcontextprotocol/inspector npm run mcp:server
 | Coinbase | `coinbase_cex` | Order Book | Coinbase Exchange centralized spot exchange (public ticker, no API key); off unless enabled per network |
 <!-- VENUES:END -->
 
+Coinbase prices Circle USDC from Coinbase's USD order book.
+
 ## Endpoints
 
 ### REST
@@ -671,7 +673,8 @@ Every venue adapter explicitly declares its `sourceTimeCapability`:
 | **AMM (Snapshots)** | `unavailable` | - | State snapshot; `source_time` is `null`. |
 | **Soroswap AMM** | `unavailable` | - | Contract simulation; `source_time` is `null` (never backfilled with wall-clock). |
 | **Aquarius AMM** | `unavailable` | - | API state snapshot; `source_time` is `null` (never backfilled with wall-clock). |
-| **CEX Adapters** | `provided` | `exchange_timestamp` | Exchange-reported trade/ticker timestamp. |
+| **KuCoin / Coinbase** | `provided` | `exchange_timestamp` | Exchange-reported trade/ticker timestamp. |
+| **Gate.io** | `unavailable` | - | Ticker endpoint returns no time; `source_time` is `null` (never fabricated). |
 
 ### Bucketing Rationale
 
@@ -1106,6 +1109,8 @@ npm run backfill -- --source SDEX --pair XLM/USDC --start 2026-10-15T00:00:00Z -
 - **History Support:**
   - `SDEX` and `AMM`: Supported via Horizon historical trade paging. Refetched points are written through the same idempotent `upsertPricePoints` path as live ingestion. Gaps are marked `filled`.
   - `soroswap_amm` and `aquarius_amm`: State-only venues that do not retain historical trade logs. Attempting to backfill them cleanly marks the gap as `permanent` and exits without error.
+- **Paging Starts At The Window:** A run does not begin at the start of the pair's history. Lens binary-searches Horizon's ledger endpoint for the ledger that closed at `--start` (about 26 requests, whatever the pair's age) and starts from that ledger's first paging token, minus `--lookback-ledgers` ledgers so a trade in the same ledger as the window boundary is still read. Trades outside `[start, end]` are filtered out, so the lookback costs requests, not correctness. Every ledger and trade request goes through the same 429 retry policy as live ingestion.
+- **Bounded And Paced:** `--max-pages` (default 500) caps the run; hitting it stops with a message naming the cursor it stopped at and exits non-zero, rather than paging forever. `--page-delay-ms` (default 250) pauses between pages, and each page prints a progress line with the pages, trades, points, and next cursor, so a slow run is distinguishable from a stuck one. Set `BACKFILL_MAX_PAGES`, `BACKFILL_PAGE_DELAY_MS`, `BACKFILL_PAGE_SIZE`, and `BACKFILL_LOOKBACK_LEDGERS` in the environment for the same knobs without flags.
 - **Idempotent Re-runs:** Running the same backfill range a second time produces 0 duplicate records and leaves the gap marked `filled`.
 
 ### 3. Incomplete Window Declarations in API Responses

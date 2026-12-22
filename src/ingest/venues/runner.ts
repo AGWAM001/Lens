@@ -49,7 +49,8 @@ export async function writeVenuePricePoints(
   points: VenuePricePoint[],
   pair: WatchedPair,
   network: NetworkName,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onChain: boolean = true
 ): Promise<void> {
   if (points.length === 0) return
 
@@ -70,6 +71,10 @@ export async function writeVenuePricePoints(
 
   const latest = inserted[inserted.length - 1]
   const { currentPrice } = setLastPrice(venue, network, pair.pairKey, latest.price)
+
+  // Off-chain venues (onChain: false in the registry) must not emit price
+  // updates: an exchange quote is not the pair's on-chain price (#848).
+  if (!onChain) return
 
   publishPriceUpdate({
     pair: pair.pairKey,

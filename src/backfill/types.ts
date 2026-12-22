@@ -36,5 +36,9 @@ export interface BackfillResult {
   end: Date
   pointsIngested: number
   gapsFilled: number
+  /** On failure, the time up to which the range was fully covered. */
+  coveredUntil?: Date
+  /** On failure, where the next run should resume from. */
+  resumeFrom?: Date
   message?: string
 }

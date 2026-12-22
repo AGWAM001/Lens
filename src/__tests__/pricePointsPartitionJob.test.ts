@@ -15,6 +15,7 @@ vi.mock('../db', () => ({
 vi.mock('../partitioning/pricePoints', () => ({
   ensurePricePointsPartitions: mockEnsure,
   dropExpiredPricePointsPartitions: mockDrop,
+  PRICE_POINTS_RETENTION_DAYS: 30,
   DEFAULT_RETENTION_DAYS: 30,
   DEFAULT_PRECREATE_DAYS: 7,
 }))
@@ -69,6 +70,7 @@ describe('pricePointsPartitionJob', () => {
     mockDrop.mockResolvedValueOnce({
       dropped: ['price_points_y2026m09d10'],
       retained: ['price_points_y2026m10d16'],
+      retainedWithRows: [],
     })
 
     const result = await runPricePointsMaintenance(30, 7, true)
@@ -147,11 +149,29 @@ describe('pricePointsPartitionJob', () => {
 
   it('runs partition DDL through longRunningDb, not the request pool', async () => {
     mockEnsure.mockResolvedValueOnce({ created: [], existing: [] })
-    mockDrop.mockResolvedValueOnce({ dropped: [], retained: [] })
+    mockDrop.mockResolvedValueOnce({ dropped: [], retained: [], retainedWithRows: [] })
 
     await runPricePointsMaintenance(30, 7, true)
 
     expect(mockEnsure.mock.calls[0][0]).toBe(longRunningDb)
     expect(mockDrop.mock.calls[0][0]).toBe(longRunningDb)
+  })
+
+  it('reports expired partitions retained because they still hold raw rows (#754)', async () => {
+    mockEnsure.mockResolvedValueOnce({ created: [], existing: [] })
+    mockDrop.mockResolvedValueOnce({
+      dropped: [],
+      retained: ['price_points_y2026m09d10'],
+      retainedWithRows: ['price_points_y2026m09d10'],
+    })
+
+    const result = await runPricePointsMaintenance(30, 7, true)
+
+    expect(result.dropped).toEqual([])
+    expect(result.retainedWithRows).toEqual(['price_points_y2026m09d10'])
+  })
+
+  it('shares the single validated retention window with the retention job (#754)', () => {
+    expect(PRICE_POINTS_RETENTION_DAYS).toBe(30)
   })
 })

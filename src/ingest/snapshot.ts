@@ -20,11 +20,24 @@ export function floorToMinute(date: Date): Date {
 }
 
 /**
- * Appends one price_snapshots row per active pair for the given minute.
+ * Appends one price_snapshots row per active pair for the minute that just
+ * closed.
  *
- * For each pair we take the most recent price seen in price_points and the
- * total base_volume traded during the minute that just closed. Pairs with no
- * price history yet are skipped (we don't fabricate a price). Returns the
+ * `ts` is the END of that minute: floorToMinute(now), so a run at
+ * 00:01:00.050 stores ts=00:01:00 with the volume traded in the half-open
+ * window [ts - 1 minute, ts) = [00:00:00, 00:01:00). A trade exactly on a
+ * minute boundary belongs to the window starting at that boundary, so it is
+ * counted in exactly one snapshot. The label is deliberately not shifted to
+ * the window start: ts stays the snapshot instant the (network, pair, ts)
+ * primary key and the latest-price series have always used, so a re-run
+ * within the same minute still collides on the PK and inserts nothing, and
+ * deploying this fix cannot collide with the previous minute's row. Readers
+ * (src/api/history.ts) bucket by ts, so a 1m history point at ts carries the
+ * volume of the minute ending at ts.
+ *
+ * For each pair we take the most recent price seen in price_points (unchanged
+ * by the volume-window fix) and that window's total base_volume. Pairs with
+ * no price history yet are skipped (we don't fabricate a price). Returns the
  * number of rows inserted.
  *
  * Snapshot rows are network-scoped (the `(network, pair, ts)` primary key), so
@@ -42,8 +55,10 @@ export async function appendSnapshots(
   const pairKeys = pairs.map(p => p.pairKey)
 
   // One query for all pairs: latest price (most recent point) joined with the
-  // volume traded in the [ts, ts+1min) window. LEFT JOIN so a pair with a known
-  // price but no trades this minute still snapshots with volume 0.
+  // volume traded in the [ts-1min, ts) window — the minute that just closed,
+  // not the minute that just began at ts. LEFT JOIN so a pair with a known
+  // price but no trades in that minute still snapshots with volume 0.
+  // $2 is cast because Postgres reads an untyped `$2 - INTERVAL` as interval - interval.
   const result = await pgPool.query(
     `WITH latest AS (
        SELECT DISTINCT ON (pair_key) pair_key, price::numeric AS price
@@ -55,8 +70,8 @@ export async function appendSnapshots(
        SELECT pair_key, SUM(base_volume::numeric) AS volume
        FROM price_points
        WHERE pair_key = ANY($1) AND network = $3
-         AND COALESCE(observed_at, timestamp) >= $2
-         AND COALESCE(observed_at, timestamp) < $2 + INTERVAL '1 minute'
+         AND COALESCE(observed_at, timestamp) >= $2::timestamp - INTERVAL '1 minute'
+         AND COALESCE(observed_at, timestamp) < $2
        GROUP BY pair_key
      )
      INSERT INTO price_snapshots (network, pair, ts, price, volume)
