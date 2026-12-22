@@ -5,6 +5,7 @@ import { getEnabledNetworks } from '../network/enabledNetworks'
 import { price_aggregates_pruned_total } from '../metrics'
 import { createLogger } from '../logger'
 import { getActivePairs } from '../pairsRegistry'
+import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
 
 const log = createLogger('job:price-aggregates-retention')
@@ -92,7 +93,7 @@ function redisConnection() {
 }
 
 export function createPriceAggregatesRetentionQueue() {
-  return new Queue(QUEUE_NAME, { connection: redisConnection() })
+  return new Queue(QUEUE_NAME, { connection: redisConnection(), defaultJobOptions: DEFAULT_JOB_OPTIONS })
 }
 
 /**
@@ -341,18 +342,16 @@ export function startPriceAggregatesRetentionWorker() {
   const worker = new Worker(
     QUEUE_NAME,
     async () => {
-      try {
-        const results = await pruneAllAggregateNetworks()
-        for (const [network, res] of Object.entries(results)) {
-          if (res && res.pruned > 0) {
-            log.info(
-              { network, pruned: res.pruned, retentionDays: PRICE_AGGREGATES_RETENTION_DAYS },
-              'price_aggregates retention run complete'
-            )
-          }
+      // No try/catch: this handler must reject so BullMQ stores the job as
+      // failed (worker.on('failed') below can then fire).
+      const results = await pruneAllAggregateNetworks()
+      for (const [network, res] of Object.entries(results)) {
+        if (res && res.pruned > 0) {
+          log.info(
+            { network, pruned: res.pruned, retentionDays: PRICE_AGGREGATES_RETENTION_DAYS },
+            'price_aggregates retention run complete'
+          )
         }
-      } catch (err) {
-        log.error({ err }, 'price_aggregates prune failed')
       }
     },
     { connection: redisConnection(), concurrency: 1 }

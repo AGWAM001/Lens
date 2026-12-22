@@ -52,8 +52,8 @@ worker, ingester or scheduler process:
     an in-process `setInterval`. When disabled, log `price points retention
     disabled` and start nothing; no raw row is deleted.
 11. Price-points partition maintenance: same pattern, same in-process hourly fallback.
-12. `price_aggregates` retention: same pattern, same in-process hourly fallback
-    (prune once, then schedule hourly; on failure warn
+12. `price_aggregates` retention: scheduled hourly, with no run at boot, and the
+    same in-process hourly fallback (on failure warn
     `price_aggregates retention worker unavailable; falling back to hourly
     in-process prune`) — policy in §1a.
 13. Ingesters started per network through `restartIngester`: a crash is logged
