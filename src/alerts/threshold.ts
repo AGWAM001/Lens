@@ -1,3 +1,5 @@
+import { activeNetwork, type NetworkName } from '../config'
+
 export type ThresholdDirection = 'above' | 'below'
 
 export interface ThresholdAlertSubscription {
@@ -11,6 +13,8 @@ export interface ThresholdAlertSubscription {
 }
 
 export interface ThresholdAlertPayload {
+  type: 'price_threshold'
+  network: NetworkName
   assetA: string
   assetB: string
   price: number
@@ -102,12 +106,15 @@ export function buildThresholdAlertPayload(
   assetB: string,
   price: number,
   timestamp = new Date().toISOString(),
+  network: NetworkName = activeNetwork,
 ): ThresholdAlertPayload {
   if (!isThresholdDirection(subscription.direction)) {
     throw new Error(`Unsupported threshold direction: ${subscription.direction}`)
   }
 
   return {
+    type: 'price_threshold',
+    network,
     assetA,
     assetB,
     price,
