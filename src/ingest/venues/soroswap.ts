@@ -108,18 +108,20 @@ export async function fetchSoroswapTokenList(
 /**
  * Ask the Soroswap factory for the pair contract of a token pair.
  *
- * The factory exposes `get_pair(token_a, token_b) -> Address`; it has no
- * `get_pools`, and calling one fails simulation with `Error(WasmVm,
- * MissingValue)` (#226: found when recording the mainnet fixture). A pair
- * that does not exist also fails simulation. Either way this returns an
- * empty array, so callers keep their string[] contract.
+ * The factory exposes `get_pair(token_a, token_b) -> Result<Address,
+ * FactoryError>` (contracts/factory/src/lib.rs in soroswap/core, commit
+ * bb90a655); it has no `get_pools`. A pair that has not been created comes
+ * back as a contract error (FactoryError::PairDoesNotExist = 205). That is a
+ * real, reportable "no pair here" answer — zero pools, no recorded failure —
+ * not an outage. Only an RPC/transport failure (or a non-contract simulation
+ * error) is a real failure.
  */
 export async function fetchPoolsFromFactory(
   factoryAddress: string,
   tokenA: string,
   tokenB: string,
   network: NetworkName = activeNetwork
-): Promise<string[]> {
+): Promise<FetchResult<string[]>> {
   try {
     const rpc = getRpcServer(network)
     const factory = new Contract(factoryAddress)
@@ -144,18 +146,32 @@ export async function fetchPoolsFromFactory(
     const sim = await rpc.simulateTransaction(tx)
 
     if (SorobanRpc.Api.isSimulationError(sim)) {
-      log.debug({ tokenA, tokenB, error: sim.error }, 'get_pair simulation error')
-      return []
+      // Soroswap's `get_pair` returns `Result<Address, FactoryError>`: a
+      // missing/uninitialised pair surfaces as a contract error
+      // (Error(Contract, #...)). That is the contract answering "no pair for
+      // this token pair" — zero pools, no recorded failure.
+      if (isPairMissingSimulationError(sim.error)) {
+        log.debug({ tokenA, tokenB, error: sim.error }, 'get_pair: pair does not exist')
+        return fetchOk([])
+      }
+      log.warn({ tokenA, tokenB, error: sim.error }, 'get_pair simulation failed')
+      return fetchFailed(new Error(`get_pair simulation failed: ${sim.error}`))
     }
 
-    if (!sim.result?.retval) return []
+    if (!sim.result?.retval) return fetchOk([])
 
     const pair = scValToNative(sim.result.retval) as unknown
-    return typeof pair === 'string' && pair.length > 0 ? [pair] : []
+    return typeof pair === 'string' && pair.length > 0 ? fetchOk([pair]) : fetchOk([])
   } catch (err) {
-    log.debug({ err }, 'fetchPoolsFromFactory error')
-    return []
+    log.error({ err, tokenA, tokenB }, 'fetchPoolsFromFactory error')
+    return fetchFailed(err)
   }
+}
+
+/** A contract error from Soroswap's `get_pair` (FactoryError::PairDoesNotExist
+ *  or FactoryError::NotInitialized) means "no pair available", not an outage. */
+function isPairMissingSimulationError(error: unknown): boolean {
+  return typeof error === 'string' && /Error\(Contract,\s*#/i.test(error)
 }
 
 // ── Reserve reading ───────────────────────────────────────────────────────────
@@ -445,7 +461,7 @@ export async function ingestPair(
     tokenA: string,
     tokenB: string,
     network?: NetworkName
-  ) => Promise<string[]> = fetchPoolsFromFactory,
+  ) => Promise<FetchResult<string[]>> = fetchPoolsFromFactory,
   network: NetworkName = activeNetwork,
   signal?: AbortSignal
 ): Promise<void> {
@@ -461,12 +477,21 @@ export async function ingestPair(
     return
   }
 
-  const poolAddresses = await _fetchPools(
+  const fetched = await _fetchPools(
     factoryAddress,
     tokenA.address,
     tokenB.address,
     network
   )
+
+  if (!fetched.ok) {
+    log.warn({ pair: pair.pairKey, err: fetched.error }, 'fetchPoolsFromFactory failed')
+    recordSourceFailure(SOROSWAP_SOURCE, network, pair.pairKey, fetched.error)
+    return
+  }
+  clearSourceFailure(SOROSWAP_SOURCE, network, pair.pairKey)
+
+  const poolAddresses = fetched.data
 
   if (!poolAddresses.length) {
     log.debug({ pair: pair.pairKey }, 'no pools found; skipping')
@@ -520,13 +545,14 @@ export const soroswapAdapter: VenueAdapter<PoolEntry, [bigint, bigint]> = {
     const tokenB = tokens.find((t) => t.symbol.toUpperCase() === pair.assetB.code.toUpperCase())
     if (!tokenA || !tokenB) return []
 
-    const poolAddresses = await fetchPoolsFromFactory(
+    const poolFetched = await fetchPoolsFromFactory(
       netConfig.soroswap.factoryAddress,
       tokenA.address,
       tokenB.address,
       network
     )
-    return poolAddresses.map((addr) => ({ poolAddress: addr, tokenA, tokenB }))
+    if (!poolFetched.ok) throw poolFetched.error
+    return poolFetched.data.map((addr) => ({ poolAddress: addr, tokenA, tokenB }))
   },
 
   async read(target: PoolEntry, _pair: WatchedPair, network: NetworkName): Promise<[bigint, bigint] | null> {
