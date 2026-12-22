@@ -1,23 +1,11 @@
 import { useState } from 'react'
-
-interface AssetBalance {
-  asset_code: string
-  asset_issuer: string | null
-  balance: string
-}
-
-interface NavRow {
-  asset: string
-  balance: number
-  price: number | null
-  value: number | null
-  error?: string
-}
+import { balancesFromAccount, unpricedNote, valuePortfolio, type NavRow } from '../lib/valuation'
 
 export default function PortfolioNav() {
   const [address, setAddress] = useState('')
   const [rows, setRows] = useState<NavRow[]>([])
   const [totalNav, setTotalNav] = useState<number | null>(null)
+  const [unpriced, setUnpriced] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -29,7 +17,7 @@ export default function PortfolioNav() {
   /** Network passed to Lens so it matches the Horizon network being queried. */
   const NETWORK = process.env.NEXT_PUBLIC_NETWORK ?? 'mainnet'
 
-  function lensHeaders(): HeadersInit {
+  function lensHeaders(): Record<string, string> {
     const h: Record<string, string> = { 'x-decimal-format': 'string' }
     if (LENS_KEY) h['Authorization'] = `Bearer ${LENS_KEY}`
     return h
@@ -41,48 +29,24 @@ export default function PortfolioNav() {
     setError(null)
     setRows([])
     setTotalNav(null)
+    setUnpriced(0)
 
     try {
       const horizonResp = await fetch(`${HORIZON_URL}/accounts/${address.trim()}`)
       if (!horizonResp.ok) throw new Error(`Account not found on Horizon (HTTP ${horizonResp.status})`)
       const account = await horizonResp.json()
 
-      const balances: AssetBalance[] = (account.balances ?? []).filter(
-        (b: any) => parseFloat(b.balance) > 0
-      ).map((b: any) => ({
-        asset_code: b.asset_type === 'native' ? 'XLM' : b.asset_code,
-        asset_issuer: b.asset_type === 'native' ? null : b.asset_issuer,
-        balance: b.balance,
-      }))
+      // The valuation is in lib/valuation.ts: USDC is the dollar, and a price is
+      // read the right way round, whichever order Lens holds the pair in.
+      const valuation = await valuePortfolio(balancesFromAccount(account), {
+        lensUrl: LENS_URL,
+        network: NETWORK,
+        headers: lensHeaders(),
+      })
 
-      const navRows: NavRow[] = await Promise.all(
-        balances.map(async (b) => {
-          const bal = parseFloat(b.balance)
-          const pair = `${b.asset_code}/USDC`
-          try {
-            const priceResp = await fetch(
-              `${LENS_URL}/v1/price/${pair}?network=${NETWORK}`,
-              { headers: lensHeaders() }
-            )
-            if (!priceResp.ok) {
-              return { asset: b.asset_code, balance: bal, price: null, value: null, error: `HTTP ${priceResp.status}` }
-            }
-            const data = await priceResp.json()
-            const price = parseFloat(data.price)
-            if (isNaN(price)) {
-              return { asset: b.asset_code, balance: bal, price: null, value: null, error: 'Invalid price in response' }
-            }
-            return { asset: b.asset_code, balance: bal, price, value: bal * price }
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : 'Network error'
-            return { asset: b.asset_code, balance: bal, price: null, value: null, error: msg }
-          }
-        })
-      )
-
-      setRows(navRows)
-      const total = navRows.reduce((sum, r) => sum + (r.value ?? 0), 0)
-      setTotalNav(total)
+      setRows(valuation.rows)
+      setTotalNav(valuation.total)
+      setUnpriced(valuation.unpriced)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error')
     } finally {
@@ -115,7 +79,7 @@ export default function PortfolioNav() {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.asset}>
+              <tr key={`${r.asset}:${r.issuer ?? 'native'}`}>
                 <td>{r.asset}</td>
                 <td align="right">{r.balance.toFixed(4)}</td>
                 <td align="right">{r.price != null ? `$${r.price.toFixed(6)}` : <span title={r.error}>—</span>}</td>
@@ -126,6 +90,9 @@ export default function PortfolioNav() {
         </table>
       )}
       {totalNav != null && <h2>Total NAV: ${totalNav.toFixed(2)}</h2>}
+      {totalNav != null && unpricedNote(unpriced) && (
+        <p style={{ color: '#b45309' }}>{unpricedNote(unpriced)}</p>
+      )}
     </main>
   )
 }
