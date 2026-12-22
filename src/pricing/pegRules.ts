@@ -57,6 +57,12 @@ export function getAssetTarget(
  * The quote asset is a reference if:
  * 1. Its code matches the target code itself (e.g. "USD"), OR
  * 2. It is another stablecoin with target == target and targetPrice == 1 (either configured or in PEGGED_ASSETS).
+ *
+ * A configured peg decides alone. The built-in list is only read when no
+ * configured peg matches the quote: an operator who sets `USDY=USD:1.05` has
+ * said that USDY is not worth one dollar, and the list must not say otherwise.
+ * With the list as a fallback there, USDC measured against USDY was reported
+ * about 5% off its peg although nothing was wrong.
  */
 export function isQuoteReference(
   quote: { code: string; issuer?: string | null },
@@ -69,12 +75,14 @@ export function isQuoteReference(
   }
 
   const quoteConfiguredPeg = matchConfiguredPeg(quote, configuredPegs)
-  const quoteSiblingTarget =
-    quoteConfiguredPeg && quoteConfiguredPeg.targetPrice === 1
-      ? quoteConfiguredPeg.target
-      : PEGGED_ASSETS[quote.code.toUpperCase()]
+  if (quoteConfiguredPeg) {
+    return (
+      quoteConfiguredPeg.targetPrice === 1 &&
+      quoteConfiguredPeg.target.toUpperCase() === normTarget
+    )
+  }
 
-  return quoteSiblingTarget?.toUpperCase() === normTarget
+  return PEGGED_ASSETS[quote.code.toUpperCase()]?.toUpperCase() === normTarget
 }
 
 /**
