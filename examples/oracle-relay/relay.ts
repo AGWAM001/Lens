@@ -12,16 +12,40 @@ import {
   scValToNative,
 } from '@stellar/stellar-sdk'
 
-const HELP_TEXT = `Usage: npm run oracle:relay [-- --once]
+export const HELP_TEXT = `Usage: npm run oracle:relay [-- --once]
 
-Environment:
+Environment (the value shown is the default; "..." means required, no default):
   ORACLE_RELAY_API_URL=http://localhost:3002
   ORACLE_RELAY_CONTRACT_ID=...
   ORACLE_RELAY_SOURCE_SECRET=...
   ORACLE_RELAY_ASSET_A=XLM
   ORACLE_RELAY_ASSET_B=USDC
   ORACLE_RELAY_INTERVAL_MS=60000
+  ORACLE_RELAY_RPC_URL=https://soroban-testnet.stellar.org
+  ORACLE_RELAY_NETWORK_PASSPHRASE=${Networks.TESTNET}
 `
+
+/**
+ * Lens answered, but not with a price that may be written on chain.
+ *
+ * For a watched pair without any trade or pool price, `/price` answers 200
+ * with `price: 0`. That is "no price", not "worth nothing".
+ */
+export class UnusablePriceError extends Error {
+  constructor(assetA: string, assetB: string, price: unknown) {
+    super(
+      `Lens has no usable price for ${assetA}/${assetB}: got ${JSON.stringify(price)}, ` +
+      'expected a finite number above 0'
+    )
+    this.name = 'UnusablePriceError'
+  }
+}
+
+/** Is this a finite number above 0? A text is read as a plain decimal number. */
+function isUsablePrice(price: number | string): boolean {
+  const value = typeof price === 'number' ? price : price.trim() === '' ? NaN : Number(price)
+  return Number.isFinite(value) && value > 0
+}
 
 export interface OracleRelayConfig {
   apiUrl: string
@@ -88,6 +112,11 @@ export async function fetchLensPrice(
   const data = await response.json() as { assetA: string; assetB: string; price: number | string; lastUpdated?: string }
   if (typeof data.price !== 'number' && typeof data.price !== 'string') {
     throw new Error('Lens price payload did not include a valid price')
+  }
+  // Only the type was checked here before, so a price of 0 was written into
+  // the contract as if it were a price.
+  if (!isUsablePrice(data.price)) {
+    throw new UnusablePriceError(assetA, assetB, data.price)
   }
 
   return {
@@ -159,14 +188,28 @@ export async function runOracleRelay(config = readConfig(), once = false): Promi
   const rpc = new SorobanRpc.Server(config.rpcUrl, { allowHttp: true })
 
   do {
-    const snapshot = await fetchLensPrice(config.apiUrl, config.assetA, config.assetB)
-    const currentPrice = await readOraclePrice(rpc, config)
-    await pushOraclePrice(rpc, config, snapshot)
+    try {
+      // Exact decimal text, not a JavaScript number: a number goes through
+      // toFixed(7) in formatOraclePrice, which turns 0.00000001 into 0.0000000.
+      const snapshot = await fetchLensPrice(config.apiUrl, config.assetA, config.assetB, {
+        stringDecimals: true,
+      })
+      const currentPrice = await readOraclePrice(rpc, config)
+      await pushOraclePrice(rpc, config, snapshot)
 
-    console.log(
-      `[oracle-relay] ${snapshot.assetA}/${snapshot.assetB} price ${formatOraclePrice(snapshot.price)} ` +
-      `(on-chain: ${currentPrice ?? 'unavailable'})`
-    )
+      console.log(
+        `[oracle-relay] ${snapshot.assetA}/${snapshot.assetB} price ${formatOraclePrice(snapshot.price)} ` +
+        `(on-chain: ${currentPrice ?? 'unavailable'})`
+      )
+    } catch (err) {
+      // A refused price is not fatal for the loop: nothing is written, and the
+      // next interval asks again. With --once there is no next interval, so it
+      // ends with the error. Any other failure ends the relay, as before.
+      if (once || !(err instanceof UnusablePriceError)) throw err
+      console.warn(
+        `[oracle-relay] ${err.message}; nothing written, trying again in ${config.intervalMs} ms`
+      )
+    }
 
     if (!once) {
       await new Promise(resolve => setTimeout(resolve, config.intervalMs))
