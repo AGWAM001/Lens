@@ -24,6 +24,13 @@ import { createRateRetentionQueue, startRateRetentionWorker, scheduleRateRetenti
 import { startOracleRetention } from './jobs/oracleRetention'
 import { createAuditRetentionQueue, startAuditRetentionWorker, scheduleAuditRetention, pruneAllAuditTables, AUDIT_TABLES } from './jobs/auditRetention'
 import { POOL_SNAPSHOT_RETENTION_ENABLED, poolSnapshotRetentionJob } from './jobs/poolSnapshotRetention'
+import {
+  createPricePointsRetentionQueue,
+  startPricePointsRetentionWorker,
+  schedulePricePointsRetention,
+  pruneAllNetworks as pruneAllPricePointsNetworks,
+  PRICE_POINTS_RETENTION_ENABLED,
+} from './jobs/pricePointsRetention'
 import { startScheduledJob } from './jobs/scheduledJob'
 import {
   createPricePointsPartitionQueue,
@@ -352,11 +359,62 @@ async function main() {
     log.info('pool snapshot retention disabled; set POOL_SNAPSHOT_RETENTION_ENABLED=true to prune pool_snapshots')
   }
 
-  // ── Price points partition maintenance & retention ────────────────────────
+  // ── Price points retention (roll-up + prune, opt-in) ─────────────────────
+  // Off unless PRICE_POINTS_RETENTION_ENABLED=true (#754): the job rolls raw
+  // rows older than PRICE_POINTS_RETENTION_DAYS into 1-hour price_aggregates
+  // and then deletes them, which cannot be undone, so enabling it is an
+  // operator's decision (docs/RUNBOOK.md lists what to check first). With it
+  // off, no raw row is deleted by this job.
+  //
+  // When on it follows the other retention jobs: prune once here in the
+  // background, then install the hourly BullMQ schedule; if Redis is away,
+  // fall back to a plain hourly in-process timer so losing Redis does not
+  // mean losing retention.
+  if (PRICE_POINTS_RETENTION_ENABLED) {
+    const safePricePointsPrune = async () => {
+      // Metered per network inside pruneAllPricePointsNetworks()
+      // (src/jobs/jobMetrics.ts), exactly as for the queue worker — no
+      // second wrapper here, it would double-count.
+      try {
+        const results = await pruneAllPricePointsNetworks()
+        for (const [network, res] of Object.entries(results)) {
+          if (res && (res.pruned > 0 || res.rolledUp > 0)) {
+            log.info(
+              { network, rolledUp: res.rolledUp, pruned: res.pruned, retentionDays: PRICE_POINTS_RETENTION_DAYS },
+              'rolled up and pruned raw price points older than retention window',
+            )
+          }
+        }
+      } catch (err) {
+        log.error({ err }, 'price points retention prune failed')
+      }
+    }
+
+    void safePricePointsPrune()
+
+    let pricePointsRetentionQueue: ReturnType<typeof createPricePointsRetentionQueue> | undefined
+    let pricePointsRetentionWorker: ReturnType<typeof startPricePointsRetentionWorker> | undefined
+    try {
+      pricePointsRetentionQueue = createPricePointsRetentionQueue()
+      pricePointsRetentionWorker = startPricePointsRetentionWorker()
+      await schedulePricePointsRetention(pricePointsRetentionQueue)
+      log.info('price points retention worker started')
+    } catch (err) {
+      log.warn({ err }, 'price points retention worker unavailable; falling back to hourly in-process prune')
+      await Promise.allSettled([pricePointsRetentionQueue?.close(), pricePointsRetentionWorker?.close()])
+      setInterval(() => { void safePricePointsPrune() }, 60 * 60 * 1000).unref()
+    }
+  } else {
+    log.info('price points retention disabled; set PRICE_POINTS_RETENTION_ENABLED=true to roll up and prune raw price_points')
+  }
+
+  // ── Price points partition maintenance ───────────────────────────────────
   // price_points is range-partitioned by timestamp. We pre-create future partitions
   // ahead of need so ingesters never fail on unmapped timestamp ranges. Dropping
-  // expired partitions is opt-in via PRICE_POINTS_DROP_EXPIRED=true (default: off)
-  // to safeguard raw historical records until rollups are complete (#231).
+  // expired partitions is opt-in via PRICE_POINTS_DROP_EXPIRED=true (default: off),
+  // and even then only empty partitions are dropped: one that still holds raw
+  // rows is retained and logged, because those rows cannot be proven rolled
+  // up (#754).
   const safeMaintainPartitions = async () => {
     // Metered inside runPricePointsMaintenance() (src/jobs/jobMetrics.ts),
     // exactly as for the queue worker — no second wrapper here, it would

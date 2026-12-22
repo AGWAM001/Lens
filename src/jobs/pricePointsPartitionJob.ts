@@ -7,11 +7,13 @@ import { activeNetwork } from '../config'
 import {
   ensurePricePointsPartitions,
   dropExpiredPricePointsPartitions,
-  DEFAULT_RETENTION_DAYS,
+  PRICE_POINTS_RETENTION_DAYS,
   DEFAULT_PRECREATE_DAYS,
   type PartitionCreationResult,
   type PartitionRetentionResult,
 } from '../partitioning/pricePoints'
+
+export { PRICE_POINTS_RETENTION_DAYS }
 import { createLogger } from '../logger'
 import { runJob } from './jobMetrics'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
@@ -20,9 +22,8 @@ const log = createLogger('job:price-points-partition')
 
 const QUEUE_NAME = `${activeNetwork}:price-points-partition`
 
-export const PRICE_POINTS_RETENTION_DAYS = process.env.PRICE_POINTS_RETENTION_DAYS
-  ? parseInt(process.env.PRICE_POINTS_RETENTION_DAYS, 10)
-  : DEFAULT_RETENTION_DAYS
+// PRICE_POINTS_RETENTION_DAYS is parsed and validated once, in
+// src/partitioning/pricePoints.ts, and shared with the retention job (#754).
 
 export const PRICE_POINTS_PRECREATE_DAYS = process.env.PRICE_POINTS_PRECREATE_DAYS
   ? parseInt(process.env.PRICE_POINTS_PRECREATE_DAYS, 10)
@@ -59,6 +60,8 @@ export interface PartitionMaintenanceResult {
   existing: string[]
   dropped: string[]
   retained: string[]
+  /** Expired partitions kept because they still hold un-pruned raw rows. */
+  retainedWithRows: string[]
 }
 
 /**
@@ -103,6 +106,8 @@ export async function ensureTodaysPricePointsPartition(
  * 1. Automatically creates future daily partitions ahead of need (precreateDays).
  * 2. Opt-in drops expired partitions older than the retention threshold using DROP TABLE
  *    when dropExpired is enabled (defaults to PRICE_POINTS_DROP_EXPIRED, which is false by default).
+ *    Only empty partitions are dropped: one that still holds raw rows is
+ *    retained and logged, because those rows cannot be proven rolled up (#754).
  *
  * Single-flight: the boot pass runs this in the background while the immediate
  * scheduled job starts, so a second caller joins the run in progress rather
@@ -140,12 +145,27 @@ async function runPricePointsMaintenanceOnce(
       daysBack: 1, // ensure today and yesterday are guaranteed
     })
 
-    let retentionRes: PartitionRetentionResult = { dropped: [], retained: [] }
+    let retentionRes: PartitionRetentionResult = {
+      dropped: [],
+      retained: [],
+      retainedWithRows: [],
+    }
     if (dropExpired) {
       retentionRes = await dropExpiredPricePointsPartitions(
         longRunningDb,
         retentionDays
       )
+      if (retentionRes.retainedWithRows.length > 0) {
+        log.warn(
+          {
+            count: retentionRes.retainedWithRows.length,
+            partitions: retentionRes.retainedWithRows,
+            retentionDays,
+          },
+          'refused to drop expired price_points partitions that still hold raw rows; ' +
+            'enable PRICE_POINTS_RETENTION_ENABLED so rows are rolled up and pruned first'
+        )
+      }
     }
 
     return {
@@ -153,6 +173,7 @@ async function runPricePointsMaintenanceOnce(
       existing: creationRes.existing,
       dropped: retentionRes.dropped,
       retained: retentionRes.retained,
+      retainedWithRows: retentionRes.retainedWithRows,
     }
   })
 }

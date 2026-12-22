@@ -27,7 +27,9 @@ import {
   rollupOldPricePoints,
   pruneAllNetworks,
   hourFlooredRetentionCutoff,
+  schedulePricePointsRetention,
   PRICE_POINTS_RETENTION_DAYS,
+  PRICE_POINTS_RETENTION_ENABLED,
   PRICE_POINTS_PRUNE_BATCH_SIZE,
 } from '../jobs/pricePointsRetention'
 import {
@@ -44,6 +46,24 @@ describe('pricePointsRetention configuration & defaults', () => {
   it('defaults to 30-day retention window and 1000 batch size', () => {
     expect(PRICE_POINTS_RETENTION_DAYS).toBe(30)
     expect(PRICE_POINTS_PRUNE_BATCH_SIZE).toBe(1000)
+  })
+
+  it('is off by default, so no raw row is deleted until an operator enables it (#754)', () => {
+    expect(PRICE_POINTS_RETENTION_ENABLED).toBe(false)
+  })
+
+  it('schedules hourly and once immediately when started (#754)', async () => {
+    const queue = { add: vi.fn() } as any
+    await schedulePricePointsRetention(queue)
+
+    expect(queue.add).toHaveBeenCalledTimes(2)
+    expect(queue.add).toHaveBeenNthCalledWith(
+      1,
+      'prune',
+      {},
+      { repeat: { every: 60 * 60 * 1000 }, jobId: 'price-points-retention:prune' }
+    )
+    expect(queue.add).toHaveBeenNthCalledWith(2, 'prune', {})
   })
 
   it('rejects an invalid batch size before querying', async () => {

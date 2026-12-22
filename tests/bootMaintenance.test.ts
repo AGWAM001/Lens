@@ -33,6 +33,11 @@ const h = vi.hoisted(() => {
     ensureToday: vi.fn(async () => { order.push('ensure-today') }),
     pruneAllNetworks: vi.fn(),
     pruneAllRateNetworks: vi.fn(),
+    pricePointsRetentionEnabled: false,
+    pruneAllPricePointsNetworks: vi.fn(async () => ({})),
+    createPricePointsRetentionQueue: vi.fn(() => ({ close: vi.fn(async () => {}) })),
+    startPricePointsRetentionWorker: vi.fn(() => ({ close: vi.fn(async () => {}) })),
+    schedulePricePointsRetention: vi.fn(async () => {}),
     runPricePointsMaintenance: vi.fn(),
     startSnapshotIngester: vi.fn(() => {
       order.push('ingester:Snapshot')
@@ -118,6 +123,13 @@ vi.mock('../src/jobs/pricePointsPartitionJob', () => ({
   runPricePointsMaintenance: h.runPricePointsMaintenance,
   PRICE_POINTS_RETENTION_DAYS: 30,
 }))
+vi.mock('../src/jobs/pricePointsRetention', () => ({
+  createPricePointsRetentionQueue: h.createPricePointsRetentionQueue,
+  startPricePointsRetentionWorker: h.startPricePointsRetentionWorker,
+  schedulePricePointsRetention: h.schedulePricePointsRetention,
+  pruneAllNetworks: h.pruneAllPricePointsNetworks,
+  get PRICE_POINTS_RETENTION_ENABLED() { return h.pricePointsRetentionEnabled },
+}))
 vi.mock('../src/pairsRegistry', () => ({
   loadPersistedPairs: vi.fn(async () => {}),
   getActivePairs: () => [],
@@ -139,6 +151,11 @@ function never<T>(): Promise<T> {
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  h.pricePointsRetentionEnabled = false
+  h.pruneAllPricePointsNetworks.mockImplementation(async () => ({}))
+  h.createPricePointsRetentionQueue.mockImplementation(() => ({ close: vi.fn(async () => {}) }))
+  h.startPricePointsRetentionWorker.mockImplementation(() => ({ close: vi.fn(async () => {}) }))
+  h.schedulePricePointsRetention.mockImplementation(async () => {})
   h.order.length = 0
   h.pruneAllNetworks.mockImplementation(never)
   h.pruneAllRateNetworks.mockImplementation(never)
@@ -183,5 +200,44 @@ describe('boot maintenance is backgrounded', () => {
     expect(h.logger.error).toHaveBeenCalledWith({ err: error }, 'price_points partition maintenance failed')
     expect(h.order).toContain('ingester:Snapshot')
     expect(h.order).toContain('boot-complete')
+  })
+
+  it('does not start price points retention while it is off by default (#754)', async () => {
+    await import('../src/index')
+
+    await vi.waitFor(() => expect(h.markBootComplete).toHaveBeenCalled())
+
+    expect(h.pruneAllPricePointsNetworks).not.toHaveBeenCalled()
+    expect(h.createPricePointsRetentionQueue).not.toHaveBeenCalled()
+    expect(h.schedulePricePointsRetention).not.toHaveBeenCalled()
+    expect(h.logger.info).toHaveBeenCalledWith(
+      'price points retention disabled; set PRICE_POINTS_RETENTION_ENABLED=true to roll up and prune raw price_points'
+    )
+  })
+
+  it('starts price points retention hourly when enabled (#754)', async () => {
+    h.pricePointsRetentionEnabled = true
+    await import('../src/index')
+
+    await vi.waitFor(() => expect(h.markBootComplete).toHaveBeenCalled())
+
+    expect(h.pruneAllPricePointsNetworks).toHaveBeenCalledTimes(1)
+    expect(h.createPricePointsRetentionQueue).toHaveBeenCalledTimes(1)
+    expect(h.startPricePointsRetentionWorker).toHaveBeenCalledTimes(1)
+    expect(h.schedulePricePointsRetention).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to an in-process prune when Redis scheduling fails (#754)', async () => {
+    h.pricePointsRetentionEnabled = true
+    h.schedulePricePointsRetention.mockRejectedValue(new Error('redis unavailable'))
+    await import('../src/index')
+
+    await vi.waitFor(() => expect(h.markBootComplete).toHaveBeenCalled())
+
+    expect(h.pruneAllPricePointsNetworks).toHaveBeenCalledTimes(1)
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      'price points retention worker unavailable; falling back to hourly in-process prune'
+    )
   })
 })
