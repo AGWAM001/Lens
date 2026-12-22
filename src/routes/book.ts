@@ -198,24 +198,73 @@ async function readSdexBook(assetA: Asset, assetB: Asset, network: NetworkName) 
   }
 }
 
-async function readAmmPools(pairKey: string, network: NetworkName): Promise<SnapshotRow[]> {
-  const { rows } = await pgPool.query<SnapshotRow>(
-    `SELECT DISTINCT ON (ps.pool_id)
-            ps.pool_id, ps.asset_a, ps.asset_b, ps.reserve_a, ps.reserve_b,
-            ps.fee_bp, ps.timestamp
-       FROM pool_snapshots ps
-       JOIN (
-         SELECT DISTINCT pool_id
-           FROM price_points
-          WHERE network = $1
-            AND pair_key = $2
-            AND source = 'AMM'
-            AND pool_id IS NOT NULL
-       ) known_pools ON known_pools.pool_id = ps.pool_id
-      WHERE ps.network = $1
-      ORDER BY ps.pool_id, ps.timestamp DESC`,
-    [network, pairKey],
-  )
+/**
+ * The AMM pools behind `GET /book`: one row per pool, its newest snapshot.
+ *
+ * Cost depends on the number of pools, not on the length of history (#762),
+ * following the pattern `listPools` in ./pools.ts established:
+ *
+ * - Pool ids are discovered from a bounded slice of `price_points`, never the
+ *   pair's whole AMM history: points observed in the last 7 days, plus the
+ *   newest 1000 AMM points regardless of age. The second leg keeps a pair
+ *   that has gone entirely quiet (ingester down, dormant market) in the book
+ *   with its real snapshot timestamps, because its last points are still its
+ *   newest. What is lost, plainly: a single pool that has produced no AMM
+ *   price point for over 7 days while other pools of the pair kept the newest
+ *   1000 points filled drops out of the synthetic levels until it trades or
+ *   its reserves move again. An AMM price point is written when a pool's
+ *   ledger state changes, so a pool silent that long is dormant; pricing the
+ *   live book off its week-old reserves was the old behaviour, and bounding
+ *   the scan is worth more. No existing index includes `pool_id`, so the
+ *   discovery legs range-scan (network, pair_key, source, observed_at DESC)
+ *   and read `pool_id` from the heap; a future migration adding `pool_id` to
+ *   that index would make them index-only, but the schema has its own rules
+ *   and this change adds no migration.
+ * - Each pool's newest snapshot is one `LATERAL ... ORDER BY timestamp DESC
+ *   LIMIT 1` probe on the (network, pool_id, timestamp DESC) index, instead
+ *   of a `DISTINCT ON` sorting every snapshot the pool ever had.
+ *
+ * Same columns, one row per pool, newest snapshot, ordered by pool_id — the
+ * result is identical to the old query for every pool the bounded discovery
+ * finds, and a known pool with no snapshot still contributes no row.
+ */
+export const BOOK_AMM_POOLS_SQL = `WITH known_pools AS (
+       SELECT DISTINCT pool_id
+         FROM (
+           (SELECT pool_id
+              FROM price_points
+             WHERE network = $1
+               AND pair_key = $2
+               AND source = 'AMM'
+               AND pool_id IS NOT NULL
+               AND observed_at >= NOW() - INTERVAL '7 days')
+           UNION ALL
+           (SELECT pool_id
+              FROM price_points
+             WHERE network = $1
+               AND pair_key = $2
+               AND source = 'AMM'
+               AND pool_id IS NOT NULL
+             ORDER BY observed_at DESC
+             LIMIT 1000)
+         ) recent_points
+     )
+     SELECT latest.pool_id, latest.asset_a, latest.asset_b,
+            latest.reserve_a, latest.reserve_b, latest.fee_bp, latest.timestamp
+       FROM known_pools
+      CROSS JOIN LATERAL (
+            SELECT ps.pool_id, ps.asset_a, ps.asset_b, ps.reserve_a, ps.reserve_b,
+                   ps.fee_bp, ps.timestamp
+              FROM pool_snapshots ps
+             WHERE ps.network = $1
+               AND ps.pool_id = known_pools.pool_id
+             ORDER BY ps.timestamp DESC
+             LIMIT 1
+           ) latest
+      ORDER BY latest.pool_id`
+
+export async function readAmmPools(pairKey: string, network: NetworkName): Promise<SnapshotRow[]> {
+  const { rows } = await pgPool.query<SnapshotRow>(BOOK_AMM_POOLS_SQL, [network, pairKey])
   return rows
 }
 
