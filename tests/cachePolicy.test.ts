@@ -51,7 +51,7 @@ describe('cachePolicyFor', () => {
       '/movers': 'public, max-age=60',
       '/pegs': 'public, max-age=60',
       '/venues': 'public, max-age=120',
-      '/venues/registry': 'public, max-age=3600',
+      '/venues/registry': 'public, max-age=15',
       '/rates': 'public, max-age=120',
       '/rates/:asset': 'public, max-age=120',
       '/book/:assetA/:assetB': 'public, max-age=30',
@@ -61,7 +61,7 @@ describe('cachePolicyFor', () => {
       '/correlation': 'public, max-age=60',
       '/price/:asset/fiat': 'public, max-age=30',
       '/supported': 'public, max-age=3600',
-      '/discovery/search': 'public, max-age=3600',
+      '/discovery/search': 'public, max-age=300',
     }
     for (const [route, policy] of Object.entries(expected)) {
       expect(cachePolicyFor('GET', route, 200), route).toBe(policy)

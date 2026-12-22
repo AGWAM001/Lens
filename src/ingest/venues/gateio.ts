@@ -228,6 +228,7 @@ export function deriveGateioPricePoints(
     String(ticker.last),
     String(ticker.bid),
     String(ticker.ask),
+    String(ticker.baseVolume), String(ticker.quoteVolume),
   ].join('|')
   const eventId = `gateio-${createHash('sha256').update(identity).digest('hex')}`
   return [

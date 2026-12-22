@@ -10,6 +10,7 @@ vi.mock('../db', () => ({
 
 import { activeNetwork } from '../config'
 import { registerNetworkSelector } from '../middleware/network'
+import { setBackfillDatabaseHandles } from '../backfill/handles'
 import { registerHistoryRoutes, HISTORY_INTERVAL_SECONDS, MAX_HISTORY_POINTS } from '../api/history'
 
 async function buildApp() {
@@ -358,11 +359,14 @@ describe('GET /prices/history gap declaration on CSV', () => {
   beforeEach(() => {
     mockQuery.mockReset()
     mockFindMany.mockReset()
-    ;(globalThis as any).__lens_prisma = { ingestionGap: { findMany: mockFindMany } }
+    setBackfillDatabaseHandles({
+      prisma: { ingestionGap: { findMany: mockFindMany } } as any,
+      pgPool: { query: mockQuery } as any,
+    })
   })
 
   afterEach(() => {
-    delete (globalThis as any).__lens_prisma
+    setBackfillDatabaseHandles(null)
   })
 
   it('carries bounded gap headers on CSV without changing the body', async () => {

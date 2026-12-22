@@ -11,14 +11,15 @@ info:
     the successor. See `docs/api-versioning.md` for the retirement policy.
 
     Cache policy: every route sends a deliberate `Cache-Control` response
-    header. `/status` is `public, max-age=15`. Live prices and order books (`/price/*`,
+    header. `/status` and `/venues/registry` are `public, max-age=15`. Live prices
+    and order books (`/price/*`,
     `/premium/*`, `/book/*`, `/impact/*`) are `public, max-age=30`; aggregates
     (`/price/*/history`, `/price/twap/*`, `/price/vwap/*`, `/prices/history`,
     `/compare/*`, `/spreads/*`, `/movers`, `/pegs`, `/dispersion*`,
     `/correlation`) are `public, max-age=60`; slower-moving views
     (`/volumes/*`, `/screener`, `/basket`, `/tvl`, `/snapshot`, `/venues`,
     `/rates*`) are `public, max-age=120`; reference data that changes rarely
-    (`/pairs`, `/pools`, `/benchmark/*`, `/venues/registry`, `/discovery/search`)
+    (`/pairs`, `/pools`, `/benchmark/*`, `/discovery/search`)
     is `public, max-age=300`; the discovery and payment documents
     (`/discovery/resources`, `/supported`) and asset metadata are
     `public, max-age=3600`. `/candles` for a closed historical window (its
@@ -3303,10 +3304,10 @@ components:
       description: >-
         Per-route cache policy (see "Cache policy" in the API description).
         Every route sends a deliberate `Cache-Control`: `/status`
-        `public, max-age=15`; live prices and order books `public, max-age=30`;
+        and `/venues/registry` `public, max-age=15`; live prices and order books `public, max-age=30`;
         aggregates `public, max-age=60`; slower-moving views
-        `public, max-age=120`; `/pairs`, `/pools`, `/benchmark/*` and
-        `/venues/registry` `public, max-age=300`; discovery, payment documents
+        `public, max-age=120`; `/pairs`, `/pools` and `/benchmark/*`
+        `public, max-age=300`; discovery, payment documents
         and asset metadata `public, max-age=3600`; closed candle windows
         `public, max-age=3600, stale-while-revalidate=86400`; per-caller,
         operator, `/live`, `/ready`, `/graphql`, `/metrics`, `/ws` and error

@@ -132,11 +132,13 @@ export function cachePolicyFor(
   switch (routePath) {
     // Health/monitoring — fresh by design.
     case '/status':
+    case '/venues/registry':
       policy = 'public, max-age=15'
       break
 
     // Reference data: changes only when a pair/pool is added — rarely.
     case '/pairs':
+    case '/discovery/search':
     case '/pools':
       policy = 'public, max-age=300'
       break
@@ -190,8 +192,6 @@ export function cachePolicyFor(
 
     // Static discovery document and asset metadata — change rarely.
     case '/discovery/resources':
-    case '/discovery/search':
-    case '/venues/registry':
     case '/assets':
     case '/assets/:code':
       policy = 'public, max-age=3600'
