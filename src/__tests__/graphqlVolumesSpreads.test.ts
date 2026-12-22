@@ -185,6 +185,37 @@ describe('GraphQL volumes and spreads queries (#368)', () => {
       expect(body.errors[0].message).toBe(rest.json().error)
     })
 
+    it('normalises xlm/native/XLM to the stored code, as REST does (#767)', async () => {
+      for (const input of ['xlm', 'native', 'XLM', ' Native ']) {
+        const body = await gql(app, VOLUMES_QUERY, { asset: input })
+        expect(body.errors).toBeUndefined()
+        expect(body.data.volumes.asset).toBe('XLM')
+      }
+      expect(mockQuery.mock.calls.map((call) => (call as [string, unknown[]])[1][0]))
+        .toEqual(['XLM', 'XLM', 'XLM', 'XLM'])
+    })
+
+    it('rejects CODE:ISSUER with INVALID_INPUT on the asset field, as REST answers 400 (#767)', async () => {
+      const asset = 'USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+      const rest = await app.inject({ method: 'GET', url: `/volumes/${encodeURIComponent(asset)}` })
+      const body = await gql(app, VOLUMES_QUERY, { asset })
+
+      expect(rest.statusCode).toBe(400)
+      expect(body.data).toBeNull()
+      expect(body.errors[0].extensions.code).toBe('INVALID_INPUT')
+      expect(body.errors[0].extensions.field).toBe('asset')
+      expect(body.errors[0].message).toBe(rest.json().error)
+      expect(body.errors[0].message).toMatch(/bare asset code/)
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('rejects an asset that is empty after trimming with INVALID_INPUT (#767)', async () => {
+      const body = await gql(app, VOLUMES_QUERY, { asset: '   ' })
+      expect(body.errors[0].extensions.code).toBe('INVALID_INPUT')
+      expect(body.errors[0].extensions.field).toBe('asset')
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
     it('masks a database failure instead of leaking it', async () => {
       mockQuery.mockRejectedValue(new Error('connection refused to 10.0.0.5'))
       const body = await gql(app, VOLUMES_QUERY, { asset: 'XLM' })
@@ -261,6 +292,37 @@ describe('GraphQL volumes and spreads queries (#368)', () => {
     it('rejects an empty asset with INVALID_INPUT', async () => {
       const body = await gql(app, SPREADS_QUERY, { asset: '' })
       expect(body.errors[0].extensions.code).toBe('INVALID_INPUT')
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('normalises xlm/native/XLM to the stored code, as REST does (#767)', async () => {
+      for (const input of ['xlm', 'native', 'XLM', ' Native ']) {
+        const body = await gql(app, SPREADS_QUERY, { asset: input })
+        expect(body.errors).toBeUndefined()
+        expect(body.data.spreads.asset).toBe('XLM')
+      }
+      expect(mockQuery.mock.calls.map((call) => (call as [string, unknown[]])[1][0]))
+        .toEqual(['XLM', 'XLM', 'XLM', 'XLM'])
+    })
+
+    it('rejects CODE:ISSUER with INVALID_INPUT on the asset field, as REST answers 400 (#767)', async () => {
+      const asset = 'USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+      const rest = await app.inject({ method: 'GET', url: `/spreads/${encodeURIComponent(asset)}` })
+      const body = await gql(app, SPREADS_QUERY, { asset })
+
+      expect(rest.statusCode).toBe(400)
+      expect(body.data).toBeNull()
+      expect(body.errors[0].extensions.code).toBe('INVALID_INPUT')
+      expect(body.errors[0].extensions.field).toBe('asset')
+      expect(body.errors[0].message).toBe(rest.json().error)
+      expect(body.errors[0].message).toMatch(/bare asset code/)
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('rejects an asset that is empty after trimming with INVALID_INPUT (#767)', async () => {
+      const body = await gql(app, SPREADS_QUERY, { asset: '   ' })
+      expect(body.errors[0].extensions.code).toBe('INVALID_INPUT')
+      expect(body.errors[0].extensions.field).toBe('asset')
       expect(mockQuery).not.toHaveBeenCalled()
     })
   })

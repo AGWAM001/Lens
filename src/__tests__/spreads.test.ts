@@ -192,6 +192,57 @@ describe('GET /spreads/:asset', () => {
     expect(body.venues[0].spreadPct).toBeCloseTo(2, 6)
   })
 
+  describe('asset normalisation (#767)', () => {
+    it('binds the same stored code for xlm, native and XLM, and echoes it back', async () => {
+      // Stored codes are uppercase; before #767 `xlm` and `native` matched no
+      // rows and answered an empty 200 that looked like "nobody quoted it".
+      mockQuery.mockResolvedValue({ rows: [row('sdex', 'XLM/USDC', '99', '101')] })
+      const app = await buildApp()
+
+      for (const input of ['xlm', 'native', 'XLM', ' Native ']) {
+        const res = await app.inject({ method: 'GET', url: `/spreads/${encodeURIComponent(input)}` })
+        expect(res.statusCode).toBe(200)
+        expect(res.json().asset).toBe('XLM')
+        expect(res.json().venues).toHaveLength(1)
+      }
+      // The bound parameter, not just the echo: every spelling queries `XLM`.
+      expect(mockQuery.mock.calls.map((call) => call[1][0])).toEqual(['XLM', 'XLM', 'XLM', 'XLM'])
+    })
+
+    it('trims and upper-cases any other bare code', async () => {
+      mockQuery.mockResolvedValue({ rows: [] })
+      const app = await buildApp()
+
+      const res = await app.inject({ method: 'GET', url: `/spreads/${encodeURIComponent(' usdc ')}` })
+
+      expect(res.statusCode).toBe(200)
+      expect(res.json().asset).toBe('USDC')
+      expect(mockQuery.mock.calls[0][1][0]).toBe('USDC')
+    })
+
+    it('rejects CODE:ISSUER with 400 naming the bare code this route takes', async () => {
+      const app = await buildApp()
+      const res = await app.inject({
+        method: 'GET',
+        url: `/spreads/${encodeURIComponent('USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')}`,
+      })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toMatch(/bare asset code/)
+      expect(res.json().error).toMatch(/CODE:ISSUER/)
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('rejects an asset that is empty after trimming', async () => {
+      const app = await buildApp()
+      const res = await app.inject({ method: 'GET', url: `/spreads/${encodeURIComponent('   ')}` })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toMatch(/Asset parameter is required/)
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+  })
+
   describe('network selection (#668)', () => {
     async function networkFor(url: string, headers: Record<string, string> = {}) {
       mockQuery.mockResolvedValue({ rows: [] })

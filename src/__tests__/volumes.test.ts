@@ -304,6 +304,60 @@ describe('GET /volumes/:asset', () => {
     await app.close()
   })
 
+  describe('asset normalisation (#767)', () => {
+    it('binds the same stored code for xlm, native and XLM, and echoes it back', async () => {
+      // Stored codes are uppercase; before #767 `xlm` and `native` matched no
+      // rows and answered an empty 200 that looked like "no trades".
+      mockQuery.mockResolvedValue({ rows: [] })
+      const app = await buildApp()
+
+      for (const input of ['xlm', 'native', 'XLM', ' Native ']) {
+        const res = await app.inject({ method: 'GET', url: `/volumes/${encodeURIComponent(input)}` })
+        expect(res.statusCode).toBe(200)
+        expect(res.json().asset).toBe('XLM')
+      }
+      // The bound parameter, not just the echo: every spelling queries `XLM`.
+      expect(mockQuery.mock.calls.map((call) => call[1][0])).toEqual(['XLM', 'XLM', 'XLM', 'XLM'])
+      await app.close()
+    })
+
+    it('trims and upper-cases any other bare code', async () => {
+      mockQuery.mockResolvedValue({ rows: [] })
+      const app = await buildApp()
+
+      const res = await app.inject({ method: 'GET', url: `/volumes/${encodeURIComponent(' usdc ')}` })
+
+      expect(res.statusCode).toBe(200)
+      expect(res.json().asset).toBe('USDC')
+      expect(mockQuery.mock.calls[0][1][0]).toBe('USDC')
+      await app.close()
+    })
+
+    it('rejects CODE:ISSUER with 400 naming the bare code this route takes', async () => {
+      const app = await buildApp()
+      const res = await app.inject({
+        method: 'GET',
+        url: `/volumes/${encodeURIComponent('USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')}`,
+      })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toMatch(/bare asset code/)
+      expect(res.json().error).toMatch(/CODE:ISSUER/)
+      expect(mockQuery).not.toHaveBeenCalled()
+      await app.close()
+    })
+
+    it('rejects an asset that is empty after trimming', async () => {
+      const app = await buildApp()
+      const res = await app.inject({ method: 'GET', url: `/volumes/${encodeURIComponent('   ')}` })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toMatch(/Asset parameter is required/)
+      expect(mockQuery).not.toHaveBeenCalled()
+      await app.close()
+    })
+  })
+
   describe('network scoping', () => {
     // Simulates a price_points table holding both networks: the mocked query
     // honours the network predicate the route passes ($2), as Postgres would.
