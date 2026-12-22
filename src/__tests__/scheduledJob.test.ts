@@ -67,7 +67,13 @@ describe('startScheduledJob', () => {
     expect(run).not.toHaveBeenCalled()
     expect(queues).toHaveLength(1)
     expect(queues[0].name).toBe('testnet:demo-job')
-    expect(queues[0].opts.defaultJobOptions).toEqual({ attempts: 1 })
+    // One pinned attempt, and finished jobs trimmed to the most recent
+    // 100 instead of being kept in Redis forever (#695).
+    expect(queues[0].opts.defaultJobOptions).toEqual({
+      attempts: 1,
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 100 },
+    })
     expect(queues[0].add.mock.calls).toEqual([
       ['demo-job', {}, { repeat: { every: 60_000 }, jobId: 'demo-job:repeat' }],
       ['demo-job', {}, { delay: 5_000 }],
