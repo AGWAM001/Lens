@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import Fastify from 'fastify'
 
 const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
@@ -344,5 +344,66 @@ describe('GET /prices/history network selection', () => {
 
     const bad = await app.inject({ method: 'GET', url: '/prices/history?pair=XLM/USDC&network=nope' })
     expect(bad.statusCode).toBe(400)
+  })
+})
+
+describe('GET /prices/history gap declaration on CSV', () => {
+  const mockFindMany = vi.fn()
+
+  const gaps = [
+    { source: 'SDEX', start: new Date('2025-01-01T00:05:00Z'), end: new Date('2025-01-01T00:10:00Z'), status: 'open' },
+    { source: 'AMM', start: new Date('2025-01-01T00:20:00Z'), end: new Date('2025-01-01T00:25:00Z'), status: 'permanent' },
+  ]
+
+  beforeEach(() => {
+    mockQuery.mockReset()
+    mockFindMany.mockReset()
+    ;(globalThis as any).__lens_prisma = { ingestionGap: { findMany: mockFindMany } }
+  })
+
+  afterEach(() => {
+    delete (globalThis as any).__lens_prisma
+  })
+
+  it('carries bounded gap headers on CSV without changing the body', async () => {
+    const app = await buildApp()
+    mockQuery.mockResolvedValue({ rows: [makeRow()] })
+    mockFindMany.mockResolvedValue(gaps)
+
+    const res = await app.inject({ method: 'GET', url: '/prices/history?pair=XLM/USDC&format=csv' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['x-incomplete']).toBe('true')
+    expect(res.headers['x-gap-count']).toBe('2')
+    expect(res.headers['x-first-gap']).toBe('2025-01-01T00:05:00.000Z')
+    expect(res.headers['x-last-gap']).toBe('2025-01-01T00:25:00.000Z')
+    expect(res.body).toBe('ts,price,volume\n2025-01-01T00:00:00.000Z,1.25,500\n')
+  })
+
+  it('omits the gap headers when the window has no gaps', async () => {
+    const app = await buildApp()
+    mockQuery.mockResolvedValue({ rows: [makeRow()] })
+    mockFindMany.mockResolvedValue([])
+
+    const res = await app.inject({ method: 'GET', url: '/prices/history?pair=XLM/USDC&format=csv' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['x-incomplete']).toBeUndefined()
+    expect(res.headers['x-gap-count']).toBeUndefined()
+    expect(res.headers['x-first-gap']).toBeUndefined()
+    expect(res.headers['x-last-gap']).toBeUndefined()
+  })
+
+  it('leaves the JSON gap response unchanged', async () => {
+    const app = await buildApp()
+    mockQuery.mockResolvedValue({ rows: [makeRow()] })
+    mockFindMany.mockResolvedValue(gaps)
+
+    const res = await app.inject({ method: 'GET', url: '/prices/history?pair=XLM/USDC' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json().incomplete).toBe(true)
+    expect(res.json().gaps).toHaveLength(2)
+    expect(res.headers['x-incomplete']).toBeUndefined()
   })
 })

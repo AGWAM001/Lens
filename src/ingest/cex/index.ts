@@ -24,7 +24,8 @@ export interface CexTicker {
   baseVolume: number
   /** 24 h quote-asset volume. */
   quoteVolume: number
-  timestamp: Date
+  /** Exchange-reported time, or null when the venue provides none. */
+  timestamp: Date | null
 }
 
 /** Single resting order in the order book. */

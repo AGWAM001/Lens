@@ -27,6 +27,7 @@ import {
   fetchKuCoinTicker,
   fetchKuCoinOrderBook,
   ingestKuCoinPair,
+  deriveKuCoinPricePoints,
   getKuCoinCredentials,
   hasKuCoinCredentials,
   _resetLastPrice,
@@ -193,6 +194,42 @@ describe('KuCoin Adapter - Network & Writing', () => {
 
     _resetLastPrice()
     expect(_getLastPrice('testnet', 'XLM/USDT')).toBeUndefined()
+  })
+})
+
+describe('KuCoin Adapter - Ticker quotes and identity (#642)', () => {
+  const ticker = {
+    pair: 'XLM/USDT',
+    bid: 0.144,
+    ask: 0.146,
+    last: 0.145,
+    baseVolume: 5000,
+    quoteVolume: 725,
+    timestamp: new Date(1700000000000),
+  }
+
+  it('100 polls of an unchanged ticker give one identity and zero volume', () => {
+    const points = Array.from({ length: 100 }, () => deriveKuCoinPricePoints(ticker, mockPair, 'testnet')[0])
+    expect(new Set(points.map((p) => p.eventId)).size).toBe(1)
+    expect(points.reduce((sum, p) => sum + p.baseVolume, 0)).toBe(0)
+    expect(points.reduce((sum, p) => sum + p.counterVolume, 0)).toBe(0)
+  })
+
+  it('a changed quote gets a distinct content-derived id', () => {
+    const unchanged = deriveKuCoinPricePoints(ticker, mockPair, 'testnet')[0]
+    const changed = deriveKuCoinPricePoints({ ...ticker, last: 0.146 }, mockPair, 'testnet')[0]
+    expect(changed.eventId).not.toBe(unchanged.eventId)
+    expect(changed.baseVolume).toBe(0)
+  })
+
+  it('ticker rows do not move the pair VWAP', () => {
+    const tickerRows = Array.from({ length: 100 }, () => deriveKuCoinPricePoints(ticker, mockPair, 'testnet')[0])
+    const onChain = { price: 0.1, baseVolume: 100 }
+    const rows = [onChain, ...tickerRows]
+    const vwap =
+      rows.reduce((sum, p) => sum + p.price * p.baseVolume, 0) /
+      rows.reduce((sum, p) => sum + p.baseVolume, 0)
+    expect(vwap).toBeCloseTo(0.1)
   })
 })
 

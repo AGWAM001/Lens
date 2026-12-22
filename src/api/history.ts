@@ -268,6 +268,12 @@ export async function registerHistoryRoutes(app: FastifyInstance) {
       // pure `ts,price,volume` contract downstream parsers key on.
       reply.header('X-Has-More', String(hasMore))
       if (nextCursor) reply.header('X-Next-Cursor', nextCursor)
+      if (overlappingGaps.length > 0) {
+        reply.header('X-Incomplete', 'true')
+        reply.header('X-Gap-Count', String(overlappingGaps.length))
+        reply.header('X-First-Gap', overlappingGaps[0].start)
+        reply.header('X-Last-Gap', overlappingGaps[overlappingGaps.length - 1].end)
+      }
       return reply.type('text/csv; charset=utf-8').send(historyToCsv(data))
     }
 

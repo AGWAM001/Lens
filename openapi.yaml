@@ -11,12 +11,16 @@ info:
     the successor. See `docs/api-versioning.md` for the retirement policy.
 
     Cache policy: every route sends a deliberate `Cache-Control` response
-    header. Live prices (`/price/*`) are `public, max-age=30`; aggregates
+    header. `/status` is `public, max-age=15`. Live prices and order books (`/price/*`,
+    `/premium/*`, `/book/*`, `/impact/*`) are `public, max-age=30`; aggregates
     (`/price/*/history`, `/price/twap/*`, `/price/vwap/*`, `/prices/history`,
-    `/compare/*`, `/spreads/*`) are `public, max-age=60`; slower-moving views
-    (`/volumes/*`, `/screener`, `/basket`) are `public, max-age=120`;
-    reference data that changes rarely (`/pairs`, `/pools`, `/benchmark/*`)
-    is `public, max-age=300`; the discovery document is
+    `/compare/*`, `/spreads/*`, `/movers`, `/pegs`, `/dispersion*`,
+    `/correlation`) are `public, max-age=60`; slower-moving views
+    (`/volumes/*`, `/screener`, `/basket`, `/tvl`, `/snapshot`, `/venues`,
+    `/rates*`) are `public, max-age=120`; reference data that changes rarely
+    (`/pairs`, `/pools`, `/benchmark/*`, `/venues/registry`, `/discovery/search`)
+    is `public, max-age=300`; the discovery and payment documents
+    (`/discovery/resources`, `/supported`) and asset metadata are
     `public, max-age=3600`. `/candles` for a closed historical window (its
     `to` at least one full interval in the past) is *probably* immutable —
     backfill can rewrite history — so it is
@@ -26,9 +30,13 @@ info:
     `x-network` header (not part of the URL cache key). Routes behind the
     x402 payment gate use `private` instead of `public` when x402 is
     configured, so a shared cache never serves paid content for free.
-    Per-caller responses (`/usage/me`), operator routes
-    (`/admin/*`), mutations and error responses are `no-store` and must never
-    sit in a shared cache.
+    Per-caller responses (`/usage`, `/usage/me`), operator routes
+    (`/admin/*`), health probes (`/live`, `/ready`), `/graphql`, `/graphiql`,
+    `/metrics`, `/ws`, mutations and error responses are `no-store` and must
+    never sit in a shared cache. Every
+    other registered GET route has a named policy; one deliberately-no-store
+    list in `src/middleware/cachePolicy.ts` guards against new routes falling
+    through by accident.
 
     Data Quality Guarantees: see `docs/data-quality.md` for explicit SLAs
     and guarantees on freshness (e.g. 300s staleness bound), completeness,
@@ -1097,6 +1105,9 @@ paths:
         bucket start time ascending, default limit 1000, maximum 10000 points.
         With format=csv the pagination envelope travels in the X-Next-Cursor
         and X-Has-More response headers; with format=json it is in the body.
+        When known gaps overlap the window, format=json adds incomplete and
+        gaps to the body, while format=csv carries the bounded declaration in
+        the X-Incomplete, X-Gap-Count, X-First-Gap and X-Last-Gap headers.
         Gated by x402 (matches the /price prefix).
       security:
         - x402: []
@@ -1189,6 +1200,28 @@ paths:
               schema:
                 type: string
                 enum: ['true', 'false']
+            X-Incomplete:
+              description: >-
+                Present as `true` on a CSV response whose window overlaps one or
+                more known gaps in the data. Absent when the window is complete.
+              schema:
+                type: string
+                enum: ['true']
+            X-Gap-Count:
+              description: Number of known gaps overlapping the CSV window.
+              schema:
+                type: integer
+                minimum: 1
+            X-First-Gap:
+              description: ISO 8601 start time of the earliest overlapping gap.
+              schema:
+                type: string
+                format: date-time
+            X-Last-Gap:
+              description: ISO 8601 end time of the latest overlapping gap.
+              schema:
+                type: string
+                format: date-time
           content:
             text/csv:
               schema:
@@ -3269,11 +3302,15 @@ components:
     CacheControl:
       description: >-
         Per-route cache policy (see "Cache policy" in the API description).
-        Every route sends a deliberate `Cache-Control`: live prices
-        `public, max-age=30`; aggregates `public, max-age=60`; `/pairs` and
-        `/pools` `public, max-age=300`; closed candle windows
-        `public, max-age=86400`; per-caller, operator and error responses
-        `no-store`.
+        Every route sends a deliberate `Cache-Control`: `/status`
+        `public, max-age=15`; live prices and order books `public, max-age=30`;
+        aggregates `public, max-age=60`; slower-moving views
+        `public, max-age=120`; `/pairs`, `/pools`, `/benchmark/*` and
+        `/venues/registry` `public, max-age=300`; discovery, payment documents
+        and asset metadata `public, max-age=3600`; closed candle windows
+        `public, max-age=3600, stale-while-revalidate=86400`; per-caller,
+        operator, `/live`, `/ready`, `/graphql`, `/metrics`, `/ws` and error
+        responses `no-store`.
       schema:
         type: string
         example: 'public, max-age=300'

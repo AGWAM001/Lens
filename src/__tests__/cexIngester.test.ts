@@ -58,7 +58,8 @@ describe('MockCexAdapter.fetchTicker', () => {
   it('ticker includes a timestamp', async () => {
     const before = Date.now()
     const ticker = await adapter.fetchTicker('XLM', 'USDC')
-    expect(ticker!.timestamp.getTime()).toBeGreaterThanOrEqual(before)
+    expect(ticker!.timestamp).toBeInstanceOf(Date)
+    expect(ticker!.timestamp!.getTime()).toBeGreaterThanOrEqual(before)
   })
 })
 

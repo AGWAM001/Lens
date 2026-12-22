@@ -81,6 +81,32 @@ export interface CachePolicyOptions {
 }
 
 /**
+ * Routes that are deliberately never cached. Every registered GET route must
+ * either have a policy in `cachePolicyFor` or be named here, so a new route
+ * cannot inherit `no-store` by accident (see tests/cachePolicy.test.ts).
+ */
+export const DELIBERATELY_NO_STORE_GET_ROUTES: readonly string[] = [
+  '/live', // liveness probe must not be cached
+  '/ready', // readiness probe must not be cached
+  '/usage/me', // per-caller quota
+  '/usage', // alias of /usage/me
+  '/graphql', // per-query; GraphQL responses are not cache keys by URL
+  '/graphiql', // HTML IDE
+  '/metrics', // Prometheus scrape
+  '/ws', // WebSocket upgrade
+]
+
+/** Whether a route path is on the explicit deliberately-no-store list. */
+export function isDeliberatelyNoStore(routePath: string): boolean {
+  return (
+    routePath.startsWith('/admin/') ||
+    routePath === '/graphiql' ||
+    routePath.startsWith('/graphiql/') ||
+    DELIBERATELY_NO_STORE_GET_ROUTES.includes(routePath)
+  )
+}
+
+/**
  * Returns the `Cache-Control` value for a request. Pure function of the
  * route, method, status and options — no I/O — so it is unit-testable
  * without booting the server.
@@ -100,7 +126,7 @@ export function cachePolicyFor(
   // Per-caller responses: usage is scoped to the caller's API key, admin
   // routes to the operator. A shared cache must never serve one caller's
   // response to another.
-  if (routePath.startsWith('/admin/') || routePath === '/usage/me') return 'no-store'
+  if (isDeliberatelyNoStore(routePath)) return 'no-store'
 
   let policy: string
   switch (routePath) {
@@ -120,6 +146,9 @@ export function cachePolicyFor(
     case '/price/:assetA/:assetB/route':
     case '/price/:assetA/:assetB/depth':
     case '/premium/:assetA/:assetB':
+    case '/price/:asset/fiat':
+    case '/book/:assetA/:assetB':
+    case '/impact/:assetA/:assetB':
       policy = 'public, max-age=30'
       break
 
@@ -132,6 +161,11 @@ export function cachePolicyFor(
     case '/compare/:asset/history':
     case '/compare/:asset/summary':
     case '/spreads/:asset':
+    case '/movers':
+    case '/pegs':
+    case '/dispersion':
+    case '/dispersion/:assetA/:assetB':
+    case '/correlation':
       policy = 'public, max-age=60'
       break
 
@@ -142,6 +176,10 @@ export function cachePolicyFor(
     case '/screener':
     case '/basket':
     case '/tvl':
+    case '/snapshot':
+    case '/venues':
+    case '/rates':
+    case '/rates/:asset':
       policy = 'public, max-age=120'
       break
 
@@ -152,8 +190,15 @@ export function cachePolicyFor(
 
     // Static discovery document and asset metadata — change rarely.
     case '/discovery/resources':
+    case '/discovery/search':
+    case '/venues/registry':
     case '/assets':
     case '/assets/:code':
+      policy = 'public, max-age=3600'
+      break
+
+    // Payment capability document and supported kinds — change rarely.
+    case '/supported':
       policy = 'public, max-age=3600'
       break
 
