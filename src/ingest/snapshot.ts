@@ -58,6 +58,7 @@ export async function appendSnapshots(
   // volume traded in the [ts-1min, ts) window — the minute that just closed,
   // not the minute that just began at ts. LEFT JOIN so a pair with a known
   // price but no trades in that minute still snapshots with volume 0.
+  // $2 is cast because Postgres reads an untyped `$2 - INTERVAL` as interval - interval.
   const result = await pgPool.query(
     `WITH latest AS (
        SELECT DISTINCT ON (pair_key) pair_key, price::numeric AS price
@@ -69,7 +70,7 @@ export async function appendSnapshots(
        SELECT pair_key, SUM(base_volume::numeric) AS volume
        FROM price_points
        WHERE pair_key = ANY($1) AND network = $3
-         AND COALESCE(observed_at, timestamp) >= $2 - INTERVAL '1 minute'
+         AND COALESCE(observed_at, timestamp) >= $2::timestamp - INTERVAL '1 minute'
          AND COALESCE(observed_at, timestamp) < $2
        GROUP BY pair_key
      )

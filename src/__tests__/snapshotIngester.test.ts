@@ -114,7 +114,7 @@ describe('appendSnapshots', () => {
         // from $2: e.g. ">= $2 - INTERVAL '1 minute'" -> lower = ts - 1min.
         const bound = (op: string): number => {
           const m = sql.match(
-            new RegExp(`COALESCE\\(observed_at, timestamp\\) ${op} \\$2( [+-] INTERVAL '1 minute')?`),
+            new RegExp(`COALESCE\\(observed_at, timestamp\\) ${op} \\$2(?:::timestamp)?( [+-] INTERVAL '1 minute')?`),
           )
           if (!m) throw new Error(`volume bound "${op} $2..." not found in SQL`)
           return m[1] === undefined ? 0 : m[1].startsWith(' -') ? -60_000 : 60_000
@@ -149,7 +149,7 @@ describe('appendSnapshots', () => {
       await appendSnapshots(new Date('2025-01-02T00:01:00.050Z'))
 
       const sql = mockQuery.mock.calls[0][0] as string
-      expect(sql).toMatch(/COALESCE\(observed_at, timestamp\) >= \$2 - INTERVAL '1 minute'/)
+      expect(sql).toMatch(/COALESCE\(observed_at, timestamp\) >= \$2::timestamp - INTERVAL '1 minute'/)
       expect(sql).toMatch(/COALESCE\(observed_at, timestamp\) < \$2(?![\s\S]*INTERVAL)/)
       expect(sql).not.toMatch(/\$2 \+ INTERVAL '1 minute'/)
       // Latest-price selection is unchanged: most recent point, no time bound.
