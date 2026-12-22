@@ -60,6 +60,12 @@ vi.mock('../network/clients', () => ({
   getRpcServer: () => ({}),
   resetNetworkClients: () => {},
 }))
+// Where a backfill starts paging is covered in backfillPaging.test.ts; here the
+// walk simply begins at '0'.
+vi.mock('../backfill/ledgerCursor', () => ({
+  DEFAULT_MAX_LEDGER_SEARCH_REQUESTS: 40,
+  resolveStartCursor: async () => ({ cursor: '0', ledger: 1, elderLedger: 1, requests: 0 }),
+}))
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StrKey } from '@stellar/stellar-sdk'
