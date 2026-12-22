@@ -56,7 +56,7 @@ describe('permanent webhook delivery failures', () => {
 
   it('reuses the delivery ID across retries and signs the exact transmitted body', async () => {
     vi.useFakeTimers()
-    const calls: Array<{ headers: HeadersInit; body: string }> = []
+    const calls: Array<{ headers: Record<string, string>; body: string }> = []
     vi.mocked(global.fetch)
       .mockImplementationOnce(async (_url: any, init: any) => {
         calls.push({ headers: init.headers, body: init.body })
