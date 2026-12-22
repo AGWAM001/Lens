@@ -146,7 +146,7 @@ async function rollupPricePointsBefore(
      ),
      inserted AS (
        INSERT INTO price_aggregates (
-         network, pair_key, window, bucket,
+         network, pair_key, "window", bucket,
          vwap, sdex_vwap, amm_vwap,
          volume, sdex_volume, amm_volume,
          trade_count, open_price, close_price, high_price, low_price
@@ -154,7 +154,7 @@ async function rollupPricePointsBefore(
        SELECT
          network,
          pair_key,
-         '1h' AS window,
+         '1h' AS "window",
          bucket,
          COALESCE(
            SUM(price * base_volume) / NULLIF(SUM(base_volume), 0::numeric),
@@ -172,7 +172,7 @@ async function rollupPricePointsBefore(
          MIN(price) AS low_price
        FROM points_to_rollup
        GROUP BY network, pair_key, bucket
-       ON CONFLICT (network, pair_key, window, bucket) DO UPDATE SET
+       ON CONFLICT (network, pair_key, "window", bucket) DO UPDATE SET
          vwap = EXCLUDED.vwap,
          sdex_vwap = COALESCE(EXCLUDED.sdex_vwap, price_aggregates.sdex_vwap),
          amm_vwap = COALESCE(EXCLUDED.amm_vwap, price_aggregates.amm_vwap),

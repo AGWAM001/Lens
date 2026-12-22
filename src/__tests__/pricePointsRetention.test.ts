@@ -119,7 +119,7 @@ describe('rollupOldPricePoints', () => {
     expect(sql).toMatch(/SUM\(price \* base_volume\)/i)
     expect(sql).toMatch(/MAX\(price\)/i)
     expect(sql).toMatch(/MIN\(price\)/i)
-    expect(sql).toMatch(/ON CONFLICT \(network, pair_key, window, bucket\) DO UPDATE/i)
+    expect(sql).toMatch(/ON CONFLICT \(network, pair_key, "window", bucket\) DO UPDATE/i)
     // Repeat safety: never replace a stored bucket from a partial set.
     expect(sql).toMatch(/WHERE EXCLUDED\.trade_count >= COALESCE\(price_aggregates\.trade_count, 0\)/i)
     expect(sql).toMatch(/EXCLUDED\.volume >= COALESCE\(price_aggregates\.volume, 0::numeric\)/i)
