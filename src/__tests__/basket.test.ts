@@ -65,6 +65,8 @@ describe('GET /basket', () => {
     expect(res.statusCode).toBe(200)
     const body = res.json()
     expect(body.weightSum).toBeCloseTo(1.0, 5)
+    // USDC weight = 0.75, EURC weight = 0.25
+    // basketPrice = 0.75*1.0 + 0.25*1.1 = 0.75 + 0.275 = 1.025
     expect(body.basketPrice).toBeCloseTo(1.025, 5)
     expect(body.components[0].weight).toBeCloseTo(0.75, 5)
     expect(body.components[1].weight).toBeCloseTo(0.25, 5)
@@ -102,6 +104,36 @@ describe('GET /basket', () => {
     const body = res.json()
     expect(body.error).toMatch(/Invalid weight: number of assets and weights must match/)
     expect(body.code).toBe('VALIDATION_ERROR')
+    await app.close()
+  })
+
+  it('returns 400 when a weight is not a positive number', async () => {
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'GET',
+      url: '/basket?asset=USDC&weight=0&asset=XLM&weight=1',
+    })
+    expect(res.statusCode).toBe(400)
+    const body = res.json()
+    expect(body.error).toMatch(/Invalid weight: all weights must be positive numbers/)
+    expect(body.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('returns 400 for a negative or non-numeric weight', async () => {
+    const app = await buildApp()
+    const negative = await app.inject({
+      method: 'GET',
+      url: '/basket?asset=USDC&weight=-1&asset=XLM&weight=1',
+    })
+    expect(negative.statusCode).toBe(400)
+    expect(negative.json().code).toBe('VALIDATION_ERROR')
+
+    const nonNumeric = await app.inject({
+      method: 'GET',
+      url: '/basket?asset=USDC&weight=abc&asset=XLM&weight=1',
+    })
+    expect(nonNumeric.statusCode).toBe(400)
+    expect(nonNumeric.json().code).toBe('VALIDATION_ERROR')
     await app.close()
   })
 
@@ -169,6 +201,9 @@ describe('GET /basket', () => {
       method: 'GET',
       url: '/basket?asset=USDC&weight=1&asset=UNKNOWN&weight=1',
     })
+    // Changed from 404 to 200 per issue #262: the asset code is valid, the
+    // query succeeded, there is just no data. A 404 would imply the endpoint
+    // or the asset itself doesn't exist.
     expect(res.statusCode).toBe(200)
     expect(res.json().error).toMatch(/UNKNOWN/)
     expect(res.json().reason).toBe('missing_price_data')

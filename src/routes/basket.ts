@@ -81,13 +81,16 @@ const BasketQuerySchema = z
     }
     const isPlainDecimal = /^(?:\d+(?:\.\d*)?|\.\d+)$/
     const weights = weightStrings.map((weight) => Number(weight))
-    if (weightStrings.some((weight, index) =>
-      !isPlainDecimal.test(weight) || !Number.isFinite(weights[index]) || weights[index] <= 0
-    )) {
+    if (
+      weightStrings.some((weight, index) =>
+        !isPlainDecimal.test(weight) || !Number.isFinite(weights[index]) || weights[index] <= 0
+      ) ||
+      !Number.isFinite(weights.reduce((a, b) => a + b, 0))
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['weight'],
-        message: 'all weights must be positive finite decimal numbers',
+        message: 'all weights must be positive numbers, written as plain decimals',
       })
     }
   })

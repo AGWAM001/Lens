@@ -3463,11 +3463,14 @@
             "name": "asset",
             "in": "query",
             "required": true,
-            "description": "Asset code; repeat for each basket member (at least two).",
+            "description": "Asset code; repeat for each basket member (at least two, at most ten). Empty and case-insensitive duplicate codes are rejected.",
             "schema": {
               "type": "array",
+              "minItems": 2,
+              "maxItems": 10,
               "items": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1
               }
             },
             "style": "form",
@@ -3481,9 +3484,11 @@
             "name": "weight",
             "in": "query",
             "required": true,
-            "description": "Relative weight for each `asset`, in the same order.",
+            "description": "Positive finite plain decimal weight for each `asset`, in the same order. Scientific notation and other non-decimal forms are rejected.",
             "schema": {
               "type": "array",
+              "minItems": 2,
+              "maxItems": 10,
               "items": {
                 "type": "number"
               }
@@ -3513,7 +3518,7 @@
             }
           },
           "400": {
-            "description": "Missing assets or mismatched/invalid weights"
+            "description": "Missing, empty, repeated or too many assets, or mismatched/invalid weights"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

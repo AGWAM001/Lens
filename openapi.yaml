@@ -2493,11 +2493,10 @@ paths:
             minItems: 2
             maxItems: 10
             items:
-              type: string
-              pattern: '^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$'
+              type: number
           style: form
           explode: true
-          example: ["0.6", "0.4"]
+          example: [0.6, 0.4]
       responses:
         '200':
           description: Basket price or error with reason when price data is missing
@@ -2509,7 +2508,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/BasketResponse'
         '400':
-          description: Missing assets or mismatched/invalid weights
+          description: Missing, empty, repeated or too many assets, or mismatched/invalid weights
         '429':
           $ref: '#/components/responses/TooManyRequests'
 

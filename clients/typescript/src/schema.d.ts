@@ -4061,7 +4061,7 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description Asset code; repeat for each basket member (at least two).
+                 * @description Asset code; repeat for each basket member (at least two, at most ten). Empty and case-insensitive duplicate codes are rejected.
                  * @example [
                  *       "XLM",
                  *       "USDC"
@@ -4069,7 +4069,7 @@ export interface operations {
                  */
                 asset: string[];
                 /**
-                 * @description Relative weight for each `asset`, in the same order.
+                 * @description Positive finite plain decimal weight for each `asset`, in the same order. Scientific notation and other non-decimal forms are rejected.
                  * @example [
                  *       0.6,
                  *       0.4
@@ -4093,7 +4093,7 @@ export interface operations {
                     "application/json": components["schemas"]["BasketResponse"];
                 };
             };
-            /** @description Missing assets or mismatched/invalid weights */
+            /** @description Missing, empty, repeated or too many assets, or mismatched/invalid weights */
             400: {
                 headers: {
                     [name: string]: unknown;
