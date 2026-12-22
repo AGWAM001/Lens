@@ -109,6 +109,23 @@ describe('GET /candles/:assetA/:assetB', () => {
     expect(res.json().error).toMatch(/from/)
   })
 
+  it('returns 400 when from is after to, without querying', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/candles/XLM/USDC?from=2025-01-02T00:00:00Z&to=2025-01-01T00:00:00Z' })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 for a window with too many buckets, without querying', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/candles/XLM/USDC?interval=1m&from=1970-01-01T00:00:00Z' })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+    expect(res.json().error).toMatch(/narrow the range/)
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
   it('sorts pairKey alphabetically regardless of param order', async () => {
     const app = await buildApp()
     mockQuery.mockResolvedValue({ rows: [] })

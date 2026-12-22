@@ -2975,7 +2975,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid parameters */
+            /** @description Invalid parameters. Also returned when `from` is after `to`, or when the window would produce more than 10000 buckets for the chosen interval; narrow the range or use a larger interval. */
             400: {
                 headers: {
                     [name: string]: unknown;
