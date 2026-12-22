@@ -72,7 +72,7 @@ async function insert(rows: Row[]): Promise<void> {
 
 async function aggregates(pairKey: string) {
   const { rows } = await pgPool.query(
-    `SELECT window, vwap::text AS vwap, sdex_vwap::text AS sdex_vwap, amm_vwap::text AS amm_vwap,
+    `SELECT "window", vwap::text AS vwap, sdex_vwap::text AS sdex_vwap, amm_vwap::text AS amm_vwap,
             volume::text AS volume, sdex_volume::text AS sdex_volume, amm_volume::text AS amm_volume,
             trade_count, open_price::text AS open_price, close_price::text AS close_price,
             high_price::text AS high_price, low_price::text AS low_price
