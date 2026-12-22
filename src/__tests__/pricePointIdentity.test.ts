@@ -115,6 +115,7 @@ vi.mock('@prisma/client', () => ({
 
 import { upsertPricePoints, synthesizeEventId, type PricePointWrite } from '../db'
 import { price_points_duplicate_total, price_points_inserted_total } from '../metrics'
+import { derivePhoenixPricePoints } from '../ingest/venues/phoenix'
 
 /** A full USDC issuer address, kept whole per the repo convention. */
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
@@ -203,6 +204,39 @@ describe('replaying a batch never stores the same trade twice (#237)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('absorbs a replayed Phoenix pool snapshot derived from the same reserves (#633)', async () => {
+    // Contract and issuer addresses are copied whole from phoenixIngester.test.ts.
+    const MAINNET_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+    const PHOENIX_XLM_USDC_POOL = 'CBHCRSVX3ZZ7EGTSYMKPEFGZNWRVCSESQR3UABET4MIW52N4EVU6BIZX'
+    const XLM_SAC = 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA'
+    const USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
+    const pair = {
+      pairKey: `USDC:${MAINNET_USDC_ISSUER}/XLM`,
+      assetA: { code: 'USDC', issuer: MAINNET_USDC_ISSUER },
+      assetB: { code: 'XLM', issuer: null },
+    }
+    const reserves = {
+      poolAddress: PHOENIX_XLM_USDC_POOL,
+      tokenAAddress: XLM_SAC,
+      tokenBAddress: USDC_SAC,
+      reserveA: 101_994_201_611n,
+      reserveB: 18_279_155_744n,
+    }
+
+    const batch = derivePhoenixPricePoints(reserves, pair as any, 'mainnet')
+    const first = await upsertPricePoints(batch as unknown as PricePointWrite[], 'mainnet')
+    expect(first.inserted).toHaveLength(1)
+
+    const replayBatch = derivePhoenixPricePoints({ ...reserves }, pair as any, 'mainnet')
+    const replay = await upsertPricePoints(
+      retransmit(replayBatch as unknown as PricePointWrite[]),
+      'mainnet',
+    )
+    expect(replay.inserted).toHaveLength(0)
+    expect(replay.duplicate).toHaveLength(1)
+    expect(fakeTable).toHaveLength(1)
   })
 
   it('absorbs the same batch written by two overlapping ingester instances', async () => {

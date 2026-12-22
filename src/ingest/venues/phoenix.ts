@@ -464,7 +464,13 @@ export function derivePhoenixPricePoints(
       observedAt: now,
       sourceTime: null,
       timestamp: now,
-      eventId: `phoenix-${raw.poolAddress}-${Date.now()}`,
+      // #633: the reserves ARE the pool state, so a snapshot's identity is
+      // derived from them. `a` and `b` are in the pair's asset order (after the
+      // optional swap), so the id does not change when the pool stores the pair
+      // the other way round. Never Date.now()/random: a replayed batch or an
+      // overlapping instance reading the same state must collide on the unique
+      // index instead of inserting a duplicate.
+      eventId: `phoenix-${raw.poolAddress}-${a}-${b}`,
     },
   ]
 }

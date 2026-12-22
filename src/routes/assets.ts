@@ -13,6 +13,19 @@ import {
 } from '../api/schemas'
 
 import { apiError } from '../errors'
+
+const INVALID_ISSUER_MESSAGE =
+  'issuer must be a valid Stellar account id: a 56-character G... address'
+
+function parseVerifiedFilter(raw: unknown): boolean | null {
+  if (typeof raw === 'boolean') return raw
+  if (typeof raw !== 'string') return null
+  const value = raw.trim().toLowerCase()
+  if (value === 'true' || value === '1') return true
+  if (value === 'false' || value === '0') return false
+  return null
+}
+
 export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
   // GET /assets — list tracked assets with metadata and verification status
   app.get<{
@@ -28,6 +41,18 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       const network = (req.network ?? activeNetwork) as NetworkName
       const { code: codeFilter, verified: verifiedFilter } = req.query
 
+      let wantVerified: boolean | undefined
+      if (verifiedFilter !== undefined) {
+        const parsedVerified = parseVerifiedFilter(verifiedFilter)
+        if (parsedVerified === null) {
+          return reply.status(400).send(apiError(
+            'invalid_parameter',
+            'verified must be one of true, false, 1, or 0',
+          ))
+        }
+        wantVerified = parsedVerified
+      }
+
       const tracked = await getTrackedAssets(network)
 
       let filtered = tracked
@@ -40,14 +65,9 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
         filtered.map(asset => resolveAssetMetadata(asset, network)),
       )
 
-      let finalAssets = resolved
-      if (verifiedFilter !== undefined) {
-        const wantVerified =
-          verifiedFilter === true ||
-          verifiedFilter === 'true' ||
-          verifiedFilter === '1'
-        finalAssets = finalAssets.filter(a => a.verified === wantVerified)
-      }
+      const finalAssets = wantVerified === undefined
+        ? resolved
+        : resolved.filter(a => a.verified === wantVerified)
 
       return {
         network,
@@ -74,13 +94,32 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       }
 
       let parsedCode = rawCode.trim()
+      if (parsedCode.split(':').length > 2) {
+        return reply.status(400).send(apiError(
+          'invalid_parameter',
+          'Asset code must be CODE or CODE:ISSUER with a single colon',
+        ))
+      }
+
       let parsedIssuer: string | null = req.query.issuer?.trim() ?? null
 
       if (parsedCode.includes(':')) {
         const [c, iss] = parsedCode.split(':')
         parsedCode = c.trim()
-        if (iss && !parsedIssuer) {
+        if (!parsedIssuer) {
           parsedIssuer = iss.trim()
+        }
+      }
+
+      if (parsedCode.length === 0) {
+        return reply.status(400).send(apiError('missing_parameter', 'Asset code is required'))
+      }
+
+      if (parsedIssuer !== null) {
+        if (parsedIssuer.toLowerCase() === 'native') {
+          parsedIssuer = null
+        } else if (!StrKey.isValidEd25519PublicKey(parsedIssuer)) {
+          return reply.status(400).send(apiError('invalid_parameter', INVALID_ISSUER_MESSAGE))
         }
       }
 
@@ -106,7 +145,7 @@ export async function registerAssetRoutes(app: FastifyInstance): Promise<void> {
       })
 
       // If not in tracked assets, but caller gave an explicit valid issuer address
-      if (!matched && parsedIssuer && StrKey.isValidEd25519PublicKey(parsedIssuer)) {
+      if (!matched && parsedIssuer) {
         matched = normalizeAsset(parsedCode, parsedIssuer)
       }
 

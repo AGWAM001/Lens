@@ -397,6 +397,44 @@ describe('GET /assets', () => {
     expect(body.assets.every((a: any) => a.verified === true)).toBe(true)
   })
 
+  it('accepts ?verified=TRUE in any letter case and returns verified assets', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/assets?verified=TRUE' })
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.assets.length).toBeGreaterThanOrEqual(1)
+    expect(body.assets.every((a: any) => a.verified === true)).toBe(true)
+  })
+
+  it.each(['false', '0', 'FALSE'])('returns unverified assets for ?verified=%s', async (value) => {
+    mockLoadAccount.mockResolvedValue({ id: VALID_ISSUER })
+    mockAssetsCall.mockResolvedValue({ records: [] })
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: `/assets?verified=${value}` })
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.assets.every((a: any) => a.verified === false)).toBe(true)
+    expect(body.assets.some((a: any) => a.code === 'USDC')).toBe(true)
+  })
+
+  it.each(['yes', ''])('rejects ?verified=%s with 400 invalid_parameter before resolving metadata', async (value) => {
+    mockLoadAccount.mockResolvedValue({ id: VALID_ISSUER, home_domain: 'circle.com' })
+    mockAssetsCall.mockResolvedValue({ records: [] })
+    mockSsrfSafeFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => SAMPLE_TOML,
+    })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: `/assets?verified=${value}` })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+    expect(mockLoadAccount).not.toHaveBeenCalled()
+    expect(mockAssetsCall).not.toHaveBeenCalled()
+    expect(mockSsrfSafeFetch).not.toHaveBeenCalled()
+  })
+
   it('never elides any issuer address in the response', async () => {
     mockLoadAccount.mockResolvedValue({
       id: VALID_ISSUER,
@@ -543,6 +581,48 @@ describe('GET /assets/:code', () => {
     expect(body.code).toBe('USDC')
     expect(body.issuer).toBe(VALID_ISSUER)
     expect(body.verified).toBe(true)
+  })
+
+  it('returns 400 for more than one colon in the path value', async () => {
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'GET',
+      url: `/assets/USDC:${VALID_ISSUER}:extra`,
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+  })
+
+  it('returns 400 for a malformed issuer in the path and does not echo a long value', async () => {
+    const app = await buildApp()
+    // Longer than an account id (56), shorter than Fastify's 100-char param cap.
+    const longBadIssuer = `G${'A'.repeat(70)}`
+    const res = await app.inject({
+      method: 'GET',
+      url: `/assets/USDC:${longBadIssuer}`,
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+    expect(res.json().error).toContain('valid Stellar account id')
+    expect(res.json().error).not.toContain(longBadIssuer)
+  })
+
+  it('returns 400 for a malformed ?issuer= query parameter', async () => {
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'GET',
+      url: '/assets/USDC?issuer=not-an-account',
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+    expect(res.json().error).toContain('valid Stellar account id')
+  })
+
+  it('keeps a well-formed but unknown asset as 404', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/assets/UNKNOWNCURRENCY' })
+    expect(res.statusCode).toBe(404)
+    expect(res.json().code).toBe('not_found')
   })
 
   it('supports ?issuer= query parameter for ad-hoc valid issuer', async () => {
