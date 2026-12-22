@@ -170,6 +170,25 @@ impl Sep40OracleContract {
         Ok(())
     }
 
+    /// The admin address set by `initialize`, or `None` before it has run.
+    /// Read-only and unauthenticated, like the SEP-40 getters: who may
+    /// administer the feed is public on chain either way, and an operator
+    /// verifying a deployment should not need a signature to check it.
+    pub fn admin(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Admin)
+    }
+
+    /// The publisher address set by `set_publisher`, or `None` if none has
+    /// been set — including before `initialize`.
+    ///
+    /// Deliberately no fallback: while `report` falls back to the admin when
+    /// no publisher is set, this getter returns `None` in that state rather
+    /// than the admin address, so a caller can tell an explicitly configured
+    /// hot publisher key apart from the admin fallback.
+    pub fn publisher(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Publisher)
+    }
+
     /// Point the feed at a hot publisher key. The publisher signs `report`;
     /// the admin key stays cold and only ever signs `initialize`,
     /// `set_publisher` and `upgrade`. Unset, `report` falls back to the admin.
@@ -178,6 +197,12 @@ impl Sep40OracleContract {
         env.storage()
             .instance()
             .set(&DataKey::Publisher, &publisher);
+        // Same topic shape as `report`'s event; `set_publisher` is too long
+        // for `symbol_short!`, so the second topic is a runtime `Symbol`.
+        env.events().publish(
+            ("lens_oracle", Symbol::new(&env, "set_publisher")),
+            publisher,
+        );
     }
 
     /// Swap the implementation without changing the contract address, which
@@ -187,6 +212,14 @@ impl Sep40OracleContract {
     /// providers").
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         Self::require_admin(&env);
+        // Publish before swapping the WASM, in the same topic shape as
+        // `report`'s event, so the upgrade is on the record from the code
+        // that authorized it. If the swap itself fails the transaction
+        // reverts and the event goes with it.
+        env.events().publish(
+            ("lens_oracle", symbol_short!("upgrade")),
+            new_wasm_hash.clone(),
+        );
         env.deployer().update_current_contract_wasm(new_wasm_hash);
     }
 
@@ -446,8 +479,8 @@ fn equal_assets(a: &Asset, b: &Asset) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::testutils::{Address as _, AuthorizedFunction, Ledger as _};
-    use soroban_sdk::InvokeError;
+    use soroban_sdk::testutils::{Address as _, AuthorizedFunction, Events as _, Ledger as _};
+    use soroban_sdk::{InvokeError, TryFromVal, Val};
 
     const DECIMALS: u32 = 14;
     const RESOLUTION: u32 = 60;
@@ -867,5 +900,182 @@ mod tests {
             );
         }
         assert_eq!(f.client.assets().len(), 1);
+    }
+
+    /// A registered contract `initialize` has not run on yet.
+    fn uninitialized() -> (Env, Sep40OracleContractClient<'static>) {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(NOW);
+        let contract_id = env.register(Sep40OracleContract, ());
+        let client = Sep40OracleContractClient::new(&env, &contract_id);
+        (env, client)
+    }
+
+    /// How a refused `set_publisher`/`upgrade` surfaces through the generated
+    /// `try_` client. Both entry points return `()` rather than a
+    /// `Result<_, Error>`, so a host failure — a missing authorization, or
+    /// `require_admin` panicking before `initialize` — arrives as the host's
+    /// `Error(Context, InvalidAction)` instead of `InvokeError::Abort` the
+    /// way `report`'s does.
+    fn host_invalid_action() -> soroban_sdk::Error {
+        soroban_sdk::Error::from_type_and_code(
+            soroban_sdk::xdr::ScErrorType::Context,
+            soroban_sdk::xdr::ScErrorCode::InvalidAction,
+        )
+    }
+
+    /// Assert the most recent contract event is this feed's
+    /// `("lens_oracle", name)` event, and return its data for the caller to
+    /// decode — the same topic shape `report` publishes.
+    fn assert_last_event(env: &Env, contract: &Address, name: &str) -> Val {
+        let events = env.events().all();
+        let (event_contract, topics, data) = events
+            .get(events.len() - 1)
+            .expect("at least one contract event");
+        assert_eq!(&event_contract, contract);
+        assert_eq!(topics.len(), 2);
+        // The first topic is the string literal `report` publishes, the
+        // second a `Symbol` naming the entry point.
+        assert_eq!(
+            soroban_sdk::String::try_from_val(env, &topics.get(0).unwrap()).unwrap(),
+            soroban_sdk::String::from_str(env, "lens_oracle")
+        );
+        assert_eq!(
+            Symbol::try_from_val(env, &topics.get(1).unwrap()).unwrap(),
+            sym(env, name)
+        );
+        data
+    }
+
+    #[test]
+    fn admin_and_publisher_getters_report_the_configured_addresses() {
+        let f = feed(NOW);
+        assert_eq!(f.client.admin(), Some(f.admin.clone()));
+        assert_eq!(f.client.publisher(), Some(f.publisher.clone()));
+
+        // Rotating the publisher moves only the publisher getter.
+        let rotated = Address::generate(&f.env);
+        f.client.set_publisher(&rotated);
+        assert_eq!(f.client.publisher(), Some(rotated));
+        assert_eq!(f.client.admin(), Some(f.admin.clone()));
+    }
+
+    #[test]
+    fn publisher_is_none_until_set_publisher_even_though_report_falls_back() {
+        // Initialized, but `set_publisher` never called.
+        let (env, client) = uninitialized();
+        let admin = Address::generate(&env);
+        client.initialize(
+            &admin,
+            &Asset::Other(sym(&env, "USDC")),
+            &DECIMALS,
+            &RESOLUTION,
+        );
+
+        assert_eq!(client.admin(), Some(admin.clone()));
+        // No fallback in the getter: `None`, not the admin address, so an
+        // operator can tell "no hot key configured" apart from a rotation.
+        assert_eq!(client.publisher(), None);
+
+        // …while `report` itself still falls back to the admin, and demands
+        // exactly the admin's authorization.
+        client.report(
+            &xlm(&env),
+            &1_000_000_000_000_000,
+            &NOW,
+            &venues(&env, &["SDEX"]),
+        );
+        let mut auths = env.auths();
+        assert_eq!(auths.len(), 1, "a report demands exactly one signature");
+        let (signer, _) = auths.pop().expect("one authorization");
+        assert_eq!(signer, admin);
+        assert_eq!(client.publisher(), None);
+    }
+
+    #[test]
+    fn getters_are_none_and_admin_calls_abort_before_initialize() {
+        let (env, client) = uninitialized();
+        assert_eq!(client.admin(), None);
+        assert_eq!(client.publisher(), None);
+
+        // There is no admin to authorize against yet, so both admin calls
+        // abort rather than configuring an uninitialized feed — and neither
+        // publishes an event on the way out.
+        let publisher = Address::generate(&env);
+        assert_eq!(
+            client.try_set_publisher(&publisher).err(),
+            Some(Ok(host_invalid_action()))
+        );
+        let hash = BytesN::from_array(&env, &[7_u8; 32]);
+        assert_eq!(
+            client.try_upgrade(&hash).err(),
+            Some(Ok(host_invalid_action()))
+        );
+        assert_eq!(client.admin(), None);
+        assert_eq!(client.publisher(), None);
+        assert_eq!(env.events().all().len(), 0);
+    }
+
+    #[test]
+    fn set_publisher_and_upgrade_without_admin_authorization_do_not_land() {
+        let f = feed(NOW);
+        f.env.set_auths(&[]);
+
+        // `events().all()` is the last invocation's events, so a refused call
+        // is checked for an empty log immediately after it.
+        let rotated = Address::generate(&f.env);
+        assert_eq!(
+            f.client.try_set_publisher(&rotated).err(),
+            Some(Ok(host_invalid_action()))
+        );
+        assert_eq!(f.env.events().all().len(), 0);
+        let hash = BytesN::from_array(&f.env, &[7_u8; 32]);
+        assert_eq!(
+            f.client.try_upgrade(&hash).err(),
+            Some(Ok(host_invalid_action()))
+        );
+        assert_eq!(f.env.events().all().len(), 0);
+
+        // And the stored publisher did not move.
+        assert_eq!(f.client.publisher(), Some(f.publisher.clone()));
+    }
+
+    #[test]
+    fn set_publisher_publishes_an_event_naming_the_new_publisher() {
+        let f = feed(NOW);
+        let rotated = Address::generate(&f.env);
+        f.client.set_publisher(&rotated);
+
+        let data = assert_last_event(&f.env, &f.client.address, "set_publisher");
+        assert_eq!(
+            Address::try_from_val(&f.env, &data).unwrap(),
+            rotated,
+            "the event data is the new publisher address"
+        );
+    }
+
+    #[test]
+    fn upgrade_publishes_an_event_naming_the_new_wasm_hash() {
+        let f = feed(NOW);
+        // `update_current_contract_wasm` refuses a hash no uploaded WASM has,
+        // so the upgrade target has to exist on the ledger first. The
+        // smallest module the host accepts is enough — only its hash matters
+        // here, and nothing invokes the feed after the swap: a WASM header
+        // plus the `contractenvmetav0` custom section (0x1e bytes: an
+        // 0x11-byte name and the 12-byte XDR interface version — discriminant
+        // 0, protocol 22 to match `soroban-sdk` 22, pre-release 0).
+        let minimal_wasm: &[u8] = b"\x00asm\x01\x00\x00\x00\
+            \x00\x1e\x11contractenvmetav0\
+            \x00\x00\x00\x00\x00\x00\x00\x16\x00\x00\x00\x00";
+        let hash = f.env.deployer().upload_contract_wasm(minimal_wasm);
+        f.client.upgrade(&hash);
+
+        let data = assert_last_event(&f.env, &f.client.address, "upgrade");
+        assert_eq!(
+            BytesN::<32>::try_from_val(&f.env, &data).unwrap(),
+            hash,
+            "the event data is the new WASM hash"
+        );
     }
 }
