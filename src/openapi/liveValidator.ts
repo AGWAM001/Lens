@@ -38,6 +38,39 @@ export interface ValidationSummary {
   results: RouteCheckResult[]
 }
 
+export interface LiveSpecRunOptions {
+  /** Target base URL. Empty/undefined means "not configured": skip, never guess a host. */
+  baseUrl?: string | null
+  /** Injectable for tests; defaults to the global fetch. */
+  fetchFn?: (input: string, init?: RequestInit) => Promise<Response>
+  /** Per-request timeout in milliseconds. */
+  timeoutMs?: number
+  /** Progress sink; defaults to stdout (src/ keeps no console.* calls). */
+  log?: (line: string) => void
+}
+
+export type LiveSpecRunResult =
+  | { skipped: true; reason: string; summary?: undefined }
+  | { skipped: false; summary: ValidationSummary }
+
+/**
+ * Resolves the live-spec target from the environment.
+ *
+ * LIVE_API_URL wins, then LENS_URL (one variable for anyone who already has
+ * it configured). There is no hard-coded remote fallback: in CI an unset
+ * target resolves to undefined so the caller skips with a warning instead of
+ * probing a host that is not a Lens deployment. Locally, unset still means
+ * the API's default port so `npm run spec:validate-live` needs no setup.
+ */
+export function resolveLiveSpecBaseUrl(
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  const configured = env.LIVE_API_URL || env.LENS_URL
+  if (configured) return configured.replace(/\/+$/, '')
+  if (env.GITHUB_ACTIONS === 'true') return undefined
+  return 'http://localhost:3002'
+}
+
 /**
  * Recursively normalizes OpenAPI schemas to align with Ajv JSON Schema compilation.
  * Specifically fixes OpenAPI 3.0 `nullable: true` on objects without explicit `type`.
@@ -308,6 +341,138 @@ export function checkResponseAgainstSpec(
 }
 
 /**
+ * Runs the live validation against every documented operation.
+ *
+ * Two failure shapes are deliberately collapsed to one line each:
+ * - No target configured: skip without calling fetch at all, with a
+ *   ::warning:: annotation (the db-backup.yml pattern) so a skipped check is
+ *   not indistinguishable from one that ran.
+ * - Target unreachable: if a request fails at the network level before any
+ *   route has answered, the host is down or wrong; probing every remaining
+ *   route would only repeat the same error (and burn the per-request timeout
+ *   each time), so log one unreachable line and stop. A network error after
+ *   some routes have answered is reported per route as before.
+ */
+export async function runLiveSpecValidation(
+  spec: any,
+  ajv: Ajv,
+  options: LiveSpecRunOptions = {}
+): Promise<LiveSpecRunResult> {
+  const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`))
+  const baseUrl = options.baseUrl?.replace(/\/+$/, '')
+
+  if (!baseUrl) {
+    const reason =
+      'LIVE_API_URL is not set — skipping live spec validation. Set the LIVE_API_URL repository variable or pass live_url when dispatching.'
+    log(`::warning::${reason}`)
+    return { skipped: true, reason }
+  }
+
+  const fetchFn = options.fetchFn ?? fetch
+  const timeoutMs = options.timeoutMs ?? 6000
+  const results: RouteCheckResult[] = []
+  const paths = Object.keys(spec.paths || {})
+
+  let checkedCount = 0
+  let validCount = 0
+  let mismatchCount = 0
+  let unreachableCount = 0
+
+  outer: for (const path of paths) {
+    const operations = spec.paths[path]
+    for (const [method, operation] of Object.entries(operations)) {
+      if (['parameters', 'summary', 'description', '$ref'].includes(method)) continue
+      void operation
+
+      const resolved = resolveTestRequest(path, method)
+      const targetUrl = `${baseUrl}${resolved.urlPath}`
+      const startTime = Date.now()
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), timeoutMs)
+
+      try {
+        const fetchOptions: RequestInit = {
+          method: resolved.method,
+          headers: {
+            'User-Agent': 'Lens-LiveSpecValidator/1.0',
+            ...(resolved.body ? { 'Content-Type': 'application/json' } : {}),
+          },
+          signal: controller.signal,
+        }
+        if (resolved.body) {
+          fetchOptions.body = resolved.body
+        }
+
+        const res = await fetchFn(targetUrl, fetchOptions)
+        const durationMs = Date.now() - startTime
+
+        let body: any = null
+        const contentType = res.headers.get('content-type') || ''
+        if (contentType.includes('application/json')) {
+          try {
+            body = await res.json()
+          } catch {
+            body = null
+          }
+        }
+
+        const check = checkResponseAgainstSpec(ajv, spec, path, method, res.status, body)
+        check.durationMs = durationMs
+        results.push(check)
+
+        checkedCount++
+        if (check.valid) {
+          validCount++
+          log(`  ✓ ${method.toUpperCase()} ${resolved.urlPath} [${res.status}] (${durationMs}ms)`)
+        } else {
+          mismatchCount++
+          log(`  ✗ ${method.toUpperCase()} ${resolved.urlPath} [${res.status}] - Schema mismatch:`)
+          for (const err of check.errors || []) {
+            log(`      path: ${err.path || '/'}, message: ${err.message}`)
+          }
+        }
+      } catch (err: any) {
+        unreachableCount++
+        const durationMs = Date.now() - startTime
+        results.push({
+          path,
+          method,
+          resolvedUrl: resolved.urlPath,
+          status: null,
+          valid: false,
+          skipped: true,
+          skipReason: `Network error: ${err.message}`,
+          durationMs,
+        })
+        if (checkedCount === 0) {
+          log(
+            `  ⚠ Target unreachable: ${baseUrl} did not answer ${method.toUpperCase()} ${resolved.urlPath} (${err.message}) — skipping the remaining routes.`
+          )
+          break outer
+        }
+        log(`  ⚠ ${method.toUpperCase()} ${resolved.urlPath} - Unreachable (${err.message})`)
+      } finally {
+        clearTimeout(timeout)
+      }
+    }
+  }
+
+  return {
+    skipped: false,
+    summary: {
+      timestamp: new Date().toISOString(),
+      baseUrl,
+      totalDocumented: paths.length,
+      checked: checkedCount,
+      valid: validCount,
+      mismatched: mismatchCount,
+      unreachable: unreachableCount,
+      results,
+    },
+  }
+}
+
+/**
  * Formats validation results into a comprehensive Markdown report.
  */
 export function formatMarkdownReport(summary: ValidationSummary): string {
@@ -318,8 +483,10 @@ export function formatMarkdownReport(summary: ValidationSummary): string {
       return `| \`${r.method.toUpperCase()}\` | \`${r.resolvedUrl}\` | \`${r.status ?? 'N/A'}\` | ${errorMsg} |`
     })
 
-  const mismatchesTable =
-    mismatchRows.length > 0
+  const targetUnreachable = summary.checked === 0 && summary.unreachable > 0
+  const mismatchesTable = targetUnreachable
+    ? `### Target Unreachable\n\n\`${summary.baseUrl}\` did not answer, so no routes were checked. This is reported as unreachable, not as a healthy run with zero mismatches.\n`
+    : mismatchRows.length > 0
       ? `### Schema Mismatches Detected (${summary.mismatched})\n\n| Method | Endpoint | HTTP Status | Mismatch Details |\n|---|---|---|---|\n${mismatchRows.join('\n')}\n`
       : `### Schema Mismatches\n\nNo schema mismatches detected. All tested responses match their published OpenAPI specification.\n`
 
@@ -332,7 +499,7 @@ export function formatMarkdownReport(summary: ValidationSummary): string {
 
 **Generated:** ${summary.timestamp}  
 **Target Host:** \`${summary.baseUrl}\`  
-**Overall Status:** ${summary.mismatched === 0 ? '🟢 HEALTHY (No Drift)' : `⚠️ DRIFT DETECTED (${summary.mismatched} mismatches)`}
+**Overall Status:** ${targetUnreachable ? '⚠️ UNREACHABLE (target did not respond)' : summary.mismatched === 0 ? '🟢 HEALTHY (No Drift)' : `⚠️ DRIFT DETECTED (${summary.mismatched} mismatches)`}
 
 ### Summary
 

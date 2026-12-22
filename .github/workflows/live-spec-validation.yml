@@ -3,6 +3,9 @@ name: Live service spec validation
 # Scheduled validation of the live Lens deployment against its published OpenAPI spec.
 # Calls every documented endpoint, verifies responses against OpenAPI schemas, and
 # updates a single tracking issue with results. Reports rather than fails the build.
+# The target URL comes from the live_url workflow input or the LIVE_API_URL
+# repository variable; there is no hard-coded fallback. When no URL is
+# configured, validation is skipped with a warning.
 on:
   schedule:
     # 05:00 UTC daily — off-peak, running after nightly db-backup (03:00) and load test (04:00)
@@ -10,9 +13,8 @@ on:
   workflow_dispatch:
     inputs:
       live_url:
-        description: 'Target live service URL (e.g. https://lens.stellar.org)'
+        description: 'Target live service URL (e.g. https://lens.example; defaults to the LIVE_API_URL repository variable)'
         required: false
-        default: 'https://lens.stellar.org'
 
 permissions:
   contents: read
@@ -26,20 +28,37 @@ jobs:
   validate-spec:
     name: Check live service vs OpenAPI spec
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - name: Check live API URL configuration
+        id: config
+        env:
+          LIVE_API_URL: ${{ inputs.live_url || vars.LIVE_API_URL }}
+        run: |
+          if [ -z "$LIVE_API_URL" ]; then
+            echo "::warning::LIVE_API_URL is not set — skipping live spec validation. Set the LIVE_API_URL repository variable or provide the live_url input to enable it."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
+        if: steps.config.outputs.configured == 'true'
 
       - uses: actions/setup-node@v4
+        if: steps.config.outputs.configured == 'true'
         with:
           node-version: '22'
           cache: npm
 
       - name: Install dependencies
+        if: steps.config.outputs.configured == 'true'
         run: npm ci
 
       - name: Validate live endpoints against OpenAPI schema
+        if: steps.config.outputs.configured == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LIVE_API_URL: ${{ inputs.live_url || vars.LIVE_API_URL || 'https://lens.stellar.org' }}
+          LIVE_API_URL: ${{ inputs.live_url || vars.LIVE_API_URL }}
         run: |
           npm run spec:validate-live
