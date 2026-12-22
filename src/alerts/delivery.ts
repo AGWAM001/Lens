@@ -1,4 +1,4 @@
-import { createHmac } from 'crypto'
+import { createHmac, randomUUID } from 'crypto'
 import { createLogger } from '../logger'
 import { fetchWithTimeout } from '../fetch'
 import { prisma } from '../db'
@@ -62,8 +62,13 @@ export async function deliverJsonWithRetries(
   secret: string,
   attempt = 1,
   firstAttemptAt = new Date(),
+  deliveryId?: string,
 ): Promise<boolean> {
   const payload = JSON.stringify(body)
+  const stableDeliveryId = deliveryId ?? randomUUID()
+  const eventType = typeof (body as { type?: unknown }).type === 'string'
+    ? (body as { type: string }).type
+    : 'unknown'
   const signature = signPayload(payload, secret)
 
   let res: Response
@@ -73,6 +78,8 @@ export async function deliverJsonWithRetries(
       headers: {
         'Content-Type': 'application/json',
         'X-Lens-Signature': signature,
+        'X-Lens-Event-Type': eventType,
+        'X-Lens-Delivery-Id': stableDeliveryId,
       },
       body: payload,
       timeoutMs: 10_000,
@@ -80,7 +87,7 @@ export async function deliverJsonWithRetries(
   } catch (err) {
     if (attempt < 3) {
       await new Promise(resolve => setTimeout(resolve, retryDelayMs(attempt)))
-      return deliverJsonWithRetries(url, body, secret, attempt + 1, firstAttemptAt)
+      return deliverJsonWithRetries(url, body, secret, attempt + 1, firstAttemptAt, stableDeliveryId)
     }
 
     const failureCategory: FailureCategory = ['AbortError', 'TimeoutError'].includes((err as Error)?.name)
@@ -101,7 +108,7 @@ export async function deliverJsonWithRetries(
 
   if (attempt < 3) {
     await new Promise(resolve => setTimeout(resolve, retryDelayMs(attempt)))
-    return deliverJsonWithRetries(url, body, secret, attempt + 1, firstAttemptAt)
+    return deliverJsonWithRetries(url, body, secret, attempt + 1, firstAttemptAt, stableDeliveryId)
   }
 
   await recordPermanentFailure({ url, payload, attempt, status: res.status, category: 'http_5xx', firstAttemptAt })

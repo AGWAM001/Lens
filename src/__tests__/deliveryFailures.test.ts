@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHmac } from 'crypto'
 
 const { createFailure, incrementFailureMetric } = vi.hoisted(() => ({
   createFailure: vi.fn(),
@@ -51,6 +52,38 @@ describe('permanent webhook delivery failures', () => {
     expect(JSON.stringify(data)).not.toContain('webhook-secret')
     expect(JSON.stringify(data)).not.toContain('private')
     expect(webhook_delivery_failures_total.inc).toHaveBeenCalledWith({ category: 'http_5xx' })
+  })
+
+  it('reuses the delivery ID across retries and signs the exact transmitted body', async () => {
+    vi.useFakeTimers()
+    const calls: Array<{ headers: HeadersInit; body: string }> = []
+    vi.mocked(global.fetch)
+      .mockImplementationOnce(async (_url: any, init: any) => {
+        calls.push({ headers: init.headers, body: init.body })
+        return { ok: false, status: 503 } as Response
+      })
+      .mockImplementationOnce(async (_url: any, init: any) => {
+        calls.push({ headers: init.headers, body: init.body })
+        return { ok: true, status: 200 } as Response
+      })
+
+    const body = { type: 'price_threshold', network: 'testnet', price: 0.15 }
+    const promise = deliverJsonWithRetries('https://hooks.example.test/alerts', body, 'secret')
+    await vi.runAllTimersAsync()
+    await expect(promise).resolves.toBe(true)
+
+    expect(calls).toHaveLength(2)
+    expect(calls[0].headers).toMatchObject({
+      'X-Lens-Event-Type': 'price_threshold',
+      'X-Lens-Delivery-Id': expect.any(String),
+    })
+    expect(calls[1].headers['X-Lens-Delivery-Id']).toBe(calls[0].headers['X-Lens-Delivery-Id'])
+    expect(calls[0].headers['X-Lens-Event-Type']).toBe(calls[1].headers['X-Lens-Event-Type'])
+    expect(calls[0].body).toBe(JSON.stringify(body))
+    expect(calls[1].body).toBe(calls[0].body)
+    const expectedSignature = createHmac('sha256', 'secret').update(calls[0].body).digest('hex')
+    expect(calls[0].headers['X-Lens-Signature']).toBe(expectedSignature)
+    vi.useRealTimers()
   })
 
   it('records a non-retryable client response as a permanent failure', async () => {

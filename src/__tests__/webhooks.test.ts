@@ -399,6 +399,8 @@ describe('POST /webhooks', () => {
     expect(payload.price).toBe(0.18)
     expect(payload.threshold).toBe(0.2)
     expect(payload.direction).toBe('below')
+    expect(payload.type).toBe('price_threshold')
+    expect(payload.network).toBe('testnet')
   })
 })
 
@@ -457,6 +459,8 @@ describe('dispatchPriceUpdate', () => {
     expect(payload.price).toBe(0.11)
     expect(payload.threshold).toBe(0.10)
     expect(payload.direction).toBe('above')
+    expect(payload.type).toBe('price_threshold')
+    expect(payload.network).toBe('testnet')
     expect(typeof payload.timestamp).toBe('string')
   })
 
