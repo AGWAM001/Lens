@@ -63,6 +63,12 @@ describe('parseLimit', () => {
     expect(parseLimit('abc', 20, 100)).toEqual({ error: 'limit must be a valid integer' })
     expect(parseLimit('', 20, 100)).toEqual({ error: 'limit must be a valid integer' })
   })
+
+  it('rejects values that are not plain whole-number strings', () => {
+    for (const raw of ['10abc', '2.9', '1e3', '7 pages', ' 10', '10 ']) {
+      expect(parseLimit(raw, 20, 100)).toEqual({ error: 'limit must be a valid integer' })
+    }
+  })
 })
 
 describe('encodeCursor / decodeCursor', () => {
@@ -180,6 +186,9 @@ describe('GET /pools cursor pagination', () => {
     expect(badCursor.statusCode).toBe(400)
     const badLimit = await app.inject({ method: 'GET', url: '/pools?limit=abc' })
     expect(badLimit.statusCode).toBe(400)
+    const trailingText = await app.inject({ method: 'GET', url: '/pools?limit=10abc' })
+    expect(trailingText.statusCode).toBe(400)
+    expect(trailingText.json().code).toBe('invalid_parameter')
     await app.close()
   })
 

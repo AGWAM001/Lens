@@ -25,10 +25,11 @@ export function deliverThresholdAlert(
   assetB: string,
   currentPrice: number,
   timestamp = new Date().toISOString(),
+  network: NetworkName = activeNetwork,
 ): Promise<boolean> {
   return deliverJsonWithRetries(
     webhook.url,
-    buildThresholdAlertPayload(webhook, assetA, assetB, currentPrice, timestamp),
+    buildThresholdAlertPayload(webhook, assetA, assetB, currentPrice, timestamp, network),
     webhook.secret,
   )
 }
@@ -60,6 +61,6 @@ export async function dispatchPriceUpdate(update: PriceUpdate): Promise<void> {
   const timestamp = new Date().toISOString()
 
   await Promise.allSettled(
-    triggered.map(wh => deliverThresholdAlert(wh, assetA, assetB, currentPrice, timestamp))
+    triggered.map(wh => deliverThresholdAlert(wh, assetA, assetB, currentPrice, timestamp, network))
   )
 }

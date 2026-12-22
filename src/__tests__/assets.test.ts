@@ -625,6 +625,25 @@ describe('GET /assets/:code', () => {
     expect(res.json().code).toBe('not_found')
   })
 
+  it.each([
+    { label: 'valid hint of 2', field: 'display_decimals = 2', expected: 2 },
+    { label: 'non-integer hint', field: 'display_decimals = 2.5', expected: null },
+    { label: 'negative hint', field: 'display_decimals = -1', expected: null },
+    { label: 'missing hint', field: '', expected: null },
+  ])('keeps actual precision for $label', async ({ field, expected }) => {
+    mockLoadAccount.mockResolvedValueOnce({ id: ANOTHER_ISSUER, home_domain: 'another.org' })
+    mockAssetsCall.mockResolvedValueOnce({ records: [] })
+    mockSsrfSafeFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => '[[CURRENCIES]]\ncode = "CUSTOM"\nissuer = "' + ANOTHER_ISSUER + '"\nname = "Custom Token"\n' + field + '\n',
+    })
+    const meta = await resolveAssetMetadata({ code: 'CUSTOM', issuer: ANOTHER_ISSUER }, 'testnet')
+    expect(meta.decimals).toBe(7)
+    expect(meta.displayDecimals).toBe(expected)
+    expect(meta.verified).toBe(true)
+  })
+
   it('supports ?issuer= query parameter for ad-hoc valid issuer', async () => {
     mockLoadAccount.mockResolvedValueOnce({
       id: ANOTHER_ISSUER,
@@ -653,7 +672,8 @@ display_decimals = 4
     expect(body.code).toBe('CUSTOM')
     expect(body.issuer).toBe(ANOTHER_ISSUER)
     expect(body.name).toBe('Custom Token')
-    expect(body.decimals).toBe(4)
+    expect(body.decimals).toBe(7)
+    expect(body.displayDecimals).toBe(4)
     expect(body.verified).toBe(true)
   })
 })

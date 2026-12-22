@@ -1,3 +1,4 @@
+import { legacyReadPriceAccess } from '../api/legacyAccess'
 import type { FastifyInstance } from 'fastify'
 import { activeNetwork, type NetworkName } from '../config'
 import { queryDispersionHistory } from '../reconciliation/dispersion'
@@ -13,7 +14,7 @@ export async function registerDispersionRoutes(app: FastifyInstance) {
   app.get<{
     Params: { assetA: string; assetB: string }
     Querystring: { network?: string; from?: string; to?: string; limit?: string }
-  }>('/dispersion/:assetA/:assetB', async (req, reply) => {
+  }>('/dispersion/:assetA/:assetB', { config: legacyReadPriceAccess() }, async (req, reply) => {
     const { assetA, assetB } = req.params
 
     if (!assetA || !assetB) {
@@ -86,7 +87,7 @@ export async function registerDispersionRoutes(app: FastifyInstance) {
   // GET /dispersion — list dispersion history across pairs or filtered by pair
   app.get<{
     Querystring: { pair?: string; network?: string; from?: string; to?: string; limit?: string }
-  }>('/dispersion', async (req, reply) => {
+  }>('/dispersion', { config: legacyReadPriceAccess() }, async (req, reply) => {
     const requested = req.query.network
     if (requested !== undefined && requested !== 'testnet' && requested !== 'mainnet') {
       return reply.status(400).send(apiError('bad_network', 'network must be one of: testnet, mainnet'))

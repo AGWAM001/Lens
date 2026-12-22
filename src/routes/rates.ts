@@ -1,3 +1,4 @@
+import { legacyReadPriceAccess } from '../api/legacyAccess'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { pgPool, getLatestLendingRates } from '../db'
@@ -75,7 +76,7 @@ export async function registerRateRoutes(app: FastifyInstance) {
    */
   app.get<{
     Querystring: { asset?: string; poolId?: string; network?: string; limit?: string | number }
-  }>('/rates', async (req, reply) => {
+  }>('/rates', { config: legacyReadPriceAccess() }, async (req, reply) => {
     const parsed = RatesQuerySchema.safeParse(req.query)
     if (!parsed.success) {
       return reply.status(400).send(apiError('invalid_parameter', parsed.error.issues[0].message || 'Invalid parameters'))
@@ -115,7 +116,7 @@ export async function registerRateRoutes(app: FastifyInstance) {
   app.get<{
     Params: { asset: string }
     Querystring: { network?: string }
-  }>('/rates/:asset', async (req, reply) => {
+  }>('/rates/:asset', { config: legacyReadPriceAccess() }, async (req, reply) => {
     const { asset } = req.params
     if (!asset) {
       return reply.status(400).send(apiError('missing_parameter', 'Asset parameter is required'))

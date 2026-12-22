@@ -157,6 +157,68 @@ function verify(rawBody: string, header: string, secret: string): boolean {
 }
 ```
 
+## Webhook event contract
+
+Every server-side webhook delivery includes these headers:
+
+| Header | Meaning |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `X-Lens-Signature` | Lowercase hexadecimal HMAC-SHA256 of the exact raw request body, using the webhook secret |
+| `X-Lens-Event-Type` | Event type, matching the body's `type` field |
+| `X-Lens-Delivery-Id` | UUID identifying one logical delivery; it is unchanged on retries |
+
+Verify the signature against the exact raw bytes received, before parsing or
+re-serializing JSON. Compute HMAC-SHA256 with the webhook secret and compare
+the lowercase hexadecimal digest with `X-Lens-Signature` using a
+constant-time comparison. Use `X-Lens-Delivery-Id` to deduplicate retries.
+
+A threshold alert body has type `price_threshold` and retains its existing
+fields:
+
+```json
+{
+  "type": "price_threshold",
+  "network": "testnet",
+  "assetA": "XLM",
+  "assetB": "USDC",
+  "price": 0.1502,
+  "threshold": 0.15,
+  "direction": "above",
+  "timestamp": "2026-06-28T18:46:02.114Z"
+}
+```
+
+A venue-dispersion alert body has type `venue_dispersion`:
+
+```json
+{
+  "type": "venue_dispersion",
+  "pairKey": "XLM/USDC",
+  "assetA": "XLM",
+  "assetB": "USDC",
+  "network": "testnet",
+  "dispersionPct": 4.76,
+  "thresholdPct": 2,
+  "outlyingVenue": "Aquarius",
+  "outlierDeviationPct": 4.76,
+  "median": 0.15,
+  "venueCount": 3,
+  "venues": [
+    { "venue": "SDEX", "price": 0.15, "deviationPct": 0 },
+    { "venue": "AMM", "price": 0.151, "deviationPct": 0.67 },
+    { "venue": "Aquarius", "price": 0.157, "deviationPct": 4.76 }
+  ],
+  "staleVenues": [],
+  "isAmbiguous": false,
+  "timestamp": "2026-06-28T18:46:02.114Z"
+}
+```
+
+A threshold webhook currently also receives venue-dispersion alerts for its
+pair and network. Consumers must branch on `type` and ignore event types they
+do not recognize; do not assume every delivery is a threshold alert.
+
 ## Paying for the stream
 
 If the server sets `ORACLE_PAYMENT_ADDRESS`, the `/ws` stream is x402-gated
