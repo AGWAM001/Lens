@@ -8944,11 +8944,13 @@
           },
           "decimals": {
             "type": "integer",
+            "description": "Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference.",
             "example": 7
           },
           "displayDecimals": {
             "type": "integer",
             "nullable": true,
+            "description": "Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid.",
             "example": 2
           },
           "status": {
@@ -9102,11 +9104,13 @@
             "nullable": true
           },
           "decimals": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference."
           },
           "displayDecimals": {
             "type": "integer",
-            "nullable": true
+            "nullable": true,
+            "description": "Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid."
           },
           "status": {
             "type": "string",

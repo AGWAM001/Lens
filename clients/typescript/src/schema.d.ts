@@ -2137,9 +2137,15 @@ export interface components {
             homeDomain: string | null;
             /** @example circle.com */
             domain: string | null;
-            /** @example 7 */
+            /**
+             * @description Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference.
+             * @example 7
+             */
             decimals: number;
-            /** @example 2 */
+            /**
+             * @description Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid.
+             * @example 2
+             */
             displayDecimals?: number | null;
             /**
              * @example verified
@@ -2185,7 +2191,9 @@ export interface components {
             name: string | null;
             homeDomain: string | null;
             domain: string | null;
+            /** @description Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference. */
             decimals: number;
+            /** @description Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid. */
             displayDecimals?: number | null;
             /** @enum {string} */
             status: "verified" | "unverified";
