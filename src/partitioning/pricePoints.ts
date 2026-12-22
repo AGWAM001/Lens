@@ -5,6 +5,36 @@ export interface PgClientLike {
 export const DEFAULT_RETENTION_DAYS = 30
 export const DEFAULT_PRECREATE_DAYS = 7
 
+/**
+ * The one place `PRICE_POINTS_RETENTION_DAYS` is read (#754).
+ *
+ * Both the roll-up/prune job (`src/jobs/pricePointsRetention.ts`) and the
+ * partition job (`src/jobs/pricePointsPartitionJob.ts`) import the constant
+ * below instead of parsing the variable themselves — they used to disagree
+ * (`parseInt` in one, `Number` in the other), so `30abc` meant 30 to one job
+ * and NaN to the other.
+ *
+ * An unset or empty value means the default. Anything else must be a
+ * positive number: `0` or a negative window would make every raw row
+ * eligible for deletion, and a non-number would silently disable the
+ * cutoff comparison, so both fail at start-up instead of at prune time.
+ */
+export function parsePricePointsRetentionDays(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_RETENTION_DAYS
+  const days = Number(raw)
+  if (!Number.isFinite(days) || days <= 0) {
+    throw new Error(
+      `PRICE_POINTS_RETENTION_DAYS must be a positive number of days, got ${JSON.stringify(raw)}`
+    )
+  }
+  return days
+}
+
+/** Validated retention window shared by the retention and partition jobs. */
+export const PRICE_POINTS_RETENTION_DAYS = parsePricePointsRetentionDays(
+  process.env.PRICE_POINTS_RETENTION_DAYS
+)
+
 export interface PartitionCreationResult {
   created: string[]
   existing: string[]
@@ -13,6 +43,12 @@ export interface PartitionCreationResult {
 export interface PartitionRetentionResult {
   dropped: string[]
   retained: string[]
+  /**
+   * Expired partitions that were NOT dropped because they still hold raw
+   * rows. Those rows cannot be proven rolled up, so dropping would lose
+   * history (#754); they are also listed in `retained`.
+   */
+  retainedWithRows: string[]
 }
 
 export interface MigrationResult {
@@ -151,6 +187,15 @@ export async function ensurePricePointsPartitions(
  *
  * Uses `DROP TABLE IF EXISTS <partition>`, preventing disk bloat and WAL overhead,
  * and NEVER runs delete queries against price_points.
+ *
+ * Safety (#754): an expired partition is dropped only when it holds no rows.
+ * Rows leave a partition only through the retention job, which rolls them
+ * into `price_aggregates` before deleting them, so an empty partition is
+ * proof its history was preserved. A partition that still holds rows is
+ * retained and reported in `retainedWithRows` for the caller to log — with
+ * the retention job off (the default) that means enabling
+ * `PRICE_POINTS_DROP_EXPIRED` alone can no longer discard un-rolled-up
+ * history.
  */
 export async function dropExpiredPricePointsPartitions(
   client: PgClientLike,
@@ -173,6 +218,7 @@ export async function dropExpiredPricePointsPartitions(
 
   const dropped: string[] = []
   const retained: string[] = []
+  const retainedWithRows: string[] = []
 
   for (const row of res.rows || []) {
     const name = row.partition_name as string
@@ -191,14 +237,26 @@ export async function dropExpiredPricePointsPartitions(
     )
 
     if (partitionEndTime <= cutoffTime) {
-      await client.query(`DROP TABLE IF EXISTS ${name};`)
+      // `name` comes from pg_inherits and matched the partition-name pattern
+      // above; quote it as an identifier anyway so it can never break out
+      // of the statement.
+      const quoted = `"${name.replace(/"/g, '""')}"`
+      const hasRowsRes = await client.query(
+        `SELECT EXISTS (SELECT 1 FROM ${quoted} LIMIT 1) AS has_rows`
+      )
+      if (hasRowsRes.rows?.[0]?.has_rows) {
+        retained.push(name)
+        retainedWithRows.push(name)
+        continue
+      }
+      await client.query(`DROP TABLE IF EXISTS ${quoted};`)
       dropped.push(name)
     } else {
       retained.push(name)
     }
   }
 
-  return { dropped, retained }
+  return { dropped, retained, retainedWithRows }
 }
 
 /**

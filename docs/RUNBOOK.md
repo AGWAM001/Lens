@@ -22,7 +22,7 @@ worker, ingester or scheduler process:
 | WebSocket server | `graphql-transport-ws` subscriptions on `/graphql`; local fan-out plus cross-instance fan-out over Redis pub/sub | `src/ws/fanout.ts`, `src/ws/` |
 | Venue ingesters | One infinite poll loop per (venue × enabled network) for **SDEX**, **Horizon AMM**, **Soroswap**, **Aquarius** | registry `src/ingest/venues/index.ts`, started in `main()` (`src/index.ts`) via `startVenueAdapter` (`src/ingest/venues/runner.ts`) |
 | Snapshot ingester | Appends one `price_snapshots` row per active pair at every minute boundary, per network | `src/ingest/snapshot.ts` |
-| BullMQ workers | `aggregate-refresh` (one queue/worker per network), `snapshot-retention` (hourly), `price_points` partition maintenance (hourly) — **in the same process** | `src/jobs/aggregateRefresh.ts`, `src/jobs/snapshotRetention.ts`, `src/jobs/pricePointsPartitionJob.ts` |
+| BullMQ workers | `aggregate-refresh` (one queue/worker per network), `snapshot-retention` (hourly), `price-points-retention` (hourly, **only when `PRICE_POINTS_RETENTION_ENABLED=true`**), `price_points` partition maintenance (hourly) — **in the same process** | `src/jobs/aggregateRefresh.ts`, `src/jobs/snapshotRetention.ts`, `src/jobs/pricePointsRetention.ts`, `src/jobs/pricePointsPartitionJob.ts` |
 | Webhook dispatcher | Threshold alerts, delivered inline after each ingested price write | `src/webhookDispatcher.ts`, `src/alerts/delivery.ts` |
 | Schema migration | `prisma migrate deploy` runs **at every boot, before the API listens** — committed migrations only, never a diff of the live schema (#233). On a database that predates the migration history the baseline is recorded as applied first, without running it | `applyMigrations()` in `src/db/migrate.ts`, called from `main()` (`src/index.ts`) — doc: [`docs/database-migrations.md`](database-migrations.md) |
 | Middleware | Network selector, API-key auth, per-key/IP rate limits, the per-instance global request ceiling (`GLOBAL_RATE_LIMIT_MAX`, sheds with 503), x402 payment gate, cache policy, HTTP metrics | `src/app.ts` registration order |
@@ -43,11 +43,16 @@ worker, ingester or scheduler process:
    `aggregate refresh worker skipped (redis unavailable)`. **No fallback is installed for this one.**
 8. Snapshot retention: prune once, then schedule hourly — on Redis failure warn
    `falling back to an in-process hourly prune` and install an in-process `setInterval`.
-9. Price-points partition maintenance: same pattern, same in-process hourly fallback.
-10. Ingesters started per network through `restartIngester`: a crash is logged
+9. Price-points retention (**only when `PRICE_POINTS_RETENTION_ENABLED=true`**,
+   off by default): prune once in the background, then schedule hourly — on
+   Redis failure warn `falling back to hourly in-process prune` and install
+   an in-process `setInterval`. When disabled, log `price points retention
+   disabled` and start nothing; no raw row is deleted.
+10. Price-points partition maintenance: same pattern, same in-process hourly fallback.
+11. Ingesters started per network through `restartIngester`: a crash is logged
     (`ingester crashed; restarting in 10s`) and restarted after 10 s, isolated
     per `(venue, network)` — one dying ingester does not affect the others.
-11. `markBootComplete()` — **last**, and only once every ingester above is
+12. `markBootComplete()` — **last**, and only once every ingester above is
     running: until that line `GET /ready` answers 503, keeping a starting
     instance out of the load balancer (`src/index.ts`, `src/health.ts`).
 
@@ -269,6 +274,39 @@ their exact symptoms:
 | Bad `WATCHED_PAIRS` | Process never starts | log `fatal startup error` with the parse error, exit 1 |
 | `DB_STATEMENT_TIMEOUT_MS` too low | Routes return **503 `DB_QUERY_TIMEOUT`** for slow queries | `db_query_timeouts_total{kind="statement"}` rising |
 | Startup parameters refused by a pooler | Runs, **without query time limits** | boot warn `database refused statement_timeout/idle_in_transaction_session_timeout as startup parameters`; `db_statement_timeout_seconds` = 0 |
+
+---
+
+### Price points retention — `PRICE_POINTS_RETENTION_ENABLED` (off by default)
+
+`src/jobs/pricePointsRetention.ts` rolls raw `price_points` rows older than
+`PRICE_POINTS_RETENTION_DAYS` (default 30) into 1-hour `price_aggregates`
+buckets and then deletes the raw rows in batches. It runs hourly (plus once
+at boot) **only when `PRICE_POINTS_RETENTION_ENABLED=true`**; with the default
+`false`, startup logs `price points retention disabled` and no raw row is
+deleted. Losing Redis does not stop it once enabled: scheduling falls back to
+an hourly in-process timer, like the other retention jobs.
+
+Before turning it on, check:
+
+1. **The window is the one you mean.** `PRICE_POINTS_RETENTION_DAYS` is read
+   once and shared with partition maintenance; it must be a positive number
+   or start-up fails. Raw rows younger than the window are never touched, but
+   anything older is deleted after roll-up — downstream readers of raw rows
+   (for example 30-day volume windows) must fit inside it.
+2. **Aggregates are being written.** After the first run, confirm
+   `price_aggregates` has `1h` buckets covering the oldest raw day and the
+   log line `rolled up and pruned raw price points older than retention
+   window` (or the `price_points_rolled_up_total` /
+   `price_points_pruned_total` metrics) moved. If the roll-up fails, the
+   delete is aborted and history is kept.
+3. **You have a backup you can restore** (see §5): the prune cannot be undone.
+4. **Only then consider `PRICE_POINTS_DROP_EXPIRED=true`.** Partition
+   maintenance drops an expired partition only when it is empty; a partition
+   that still holds raw rows is retained and logged as `refused to drop
+   expired price_points partitions that still hold raw rows`. That log line
+   means the retention job has not drained that day yet (or is still off) —
+   it is the safeguard working, not an error to silence by dropping by hand.
 
 ---
 

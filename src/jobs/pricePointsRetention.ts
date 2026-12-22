@@ -12,6 +12,9 @@ import {
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
+import { PRICE_POINTS_RETENTION_DAYS } from '../partitioning/pricePoints'
+
+export { PRICE_POINTS_RETENTION_DAYS }
 
 const log = createLogger('job:price-points-retention')
 
@@ -34,7 +37,17 @@ const QUEUE_NAME = `${activeNetwork}:price-points-retention`
  *    deletion, preserving historical OHLCV, VWAP, venue volume breakdown, and
  *    trade count permanently while reclaiming >99% of storage.
  */
-export const PRICE_POINTS_RETENTION_DAYS = Number(process.env.PRICE_POINTS_RETENTION_DAYS ?? 30)
+// The window itself is parsed and validated once, in
+// src/partitioning/pricePoints.ts, and shared with the partition job (#754).
+
+/**
+ * Opt-in switch for the whole job (#754). Off by default: this job deletes
+ * raw rows, so turning it on must be an operator's decision — see
+ * docs/RUNBOOK.md for what to check first. `src/index.ts` starts the queue
+ * worker (and its in-process fallback) only when this is exactly `true`.
+ */
+export const PRICE_POINTS_RETENTION_ENABLED =
+  process.env.PRICE_POINTS_RETENTION_ENABLED === 'true'
 
 /** Maximum rows removed by one database statement during a retention run. */
 export const PRICE_POINTS_PRUNE_BATCH_SIZE = Number(process.env.PRICE_POINTS_PRUNE_BATCH_SIZE ?? 1_000)
