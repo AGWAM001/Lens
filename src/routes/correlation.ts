@@ -1,3 +1,4 @@
+import { legacyReadPriceAccess } from '../api/legacyAccess'
 import { createLogger } from '../logger'
 import type { FastifyInstance } from 'fastify'
 import { pgPool } from '../db'
@@ -465,7 +466,7 @@ export async function registerCorrelationRoutes(app: FastifyInstance) {
       window?: string
       network?: string
     }
-  }>('/correlation', async (req, reply) => {
+  }>('/correlation', { config: legacyReadPriceAccess() }, async (req, reply) => {
     const assetList = parseAssetList(req.query.assets)
 
     if (assetList.length === 0) {

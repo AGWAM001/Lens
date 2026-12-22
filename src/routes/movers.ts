@@ -1,3 +1,4 @@
+import { legacyReadPriceAccess } from '../api/legacyAccess'
 import type { FastifyInstance } from 'fastify'
 import { pgPool } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
@@ -77,7 +78,7 @@ export async function registerMoversRoutes(app: FastifyInstance) {
     Querystring: { window?: string; network?: string; limit?: string }
   }>(
     '/movers',
-    { schema: { response: { 200: moversResponseSchema } } },
+    { config: legacyReadPriceAccess(), schema: { response: { 200: moversResponseSchema } } },
     async (req, reply) => {
     const rawWindow = req.query.window ?? '24h'
     if (!(rawWindow in WINDOW_HOURS)) {

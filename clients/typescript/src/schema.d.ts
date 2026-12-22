@@ -1414,7 +1414,7 @@ export interface components {
             pairKey: string;
             /** @enum {string} */
             network: "testnet" | "mainnet";
-            twap: number | string;
+            twap: (number | string) | null;
             windowMinutes: number;
             /** @description Requested fixed sampling interval in seconds, or null when using continuous event-time weighting. */
             sampleIntervalSeconds: number | null;
@@ -1435,7 +1435,7 @@ export interface components {
             inputCount: number;
             /** @description Configured staleness threshold in seconds for this response. */
             stalenessThresholdSeconds: number;
-            /** @description True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds. */
+            /** @description True when there is no usable price, only a carry-in observation, or the newest input reaches the staleness threshold. */
             stale: boolean;
             incomplete?: boolean;
             gaps?: components["schemas"]["DataGap"][];
@@ -2137,9 +2137,15 @@ export interface components {
             homeDomain: string | null;
             /** @example circle.com */
             domain: string | null;
-            /** @example 7 */
+            /**
+             * @description Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference.
+             * @example 7
+             */
             decimals: number;
-            /** @example 2 */
+            /**
+             * @description Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid.
+             * @example 2
+             */
             displayDecimals?: number | null;
             /**
              * @example verified
@@ -2185,7 +2191,9 @@ export interface components {
             name: string | null;
             homeDomain: string | null;
             domain: string | null;
+            /** @description Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference. */
             decimals: number;
+            /** @description Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid. */
             displayDecimals?: number | null;
             /** @enum {string} */
             status: "verified" | "unverified";
@@ -2982,7 +2990,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid parameters */
+            /** @description Invalid parameters. Also returned when `from` is after `to`, or when the window would produce more than 10000 buckets for the chosen interval; narrow the range or use a larger interval. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4076,7 +4084,7 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description Asset code; repeat for each basket member (at least two).
+                 * @description Asset code; repeat for each basket member (at least two, at most ten). Empty and case-insensitive duplicate codes are rejected.
                  * @example [
                  *       "XLM",
                  *       "USDC"
@@ -4084,7 +4092,7 @@ export interface operations {
                  */
                 asset: string[];
                 /**
-                 * @description Relative weight for each `asset`, in the same order.
+                 * @description Positive finite plain decimal weight for each `asset`, in the same order. Scientific notation and other non-decimal forms are rejected.
                  * @example [
                  *       0.6,
                  *       0.4
@@ -4108,7 +4116,7 @@ export interface operations {
                     "application/json": components["schemas"]["BasketResponse"];
                 };
             };
-            /** @description Missing assets or mismatched/invalid weights */
+            /** @description Missing, empty, repeated or too many assets, or mismatched/invalid weights */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -28,13 +28,47 @@ describe('TWAP Computation', () => {
     vi.useRealTimers()
   })
 
-  it('returns zero TWAP when no price points exist', async () => {
+  it('returns null and stale TWAP when no price points exist', async () => {
     mockQuery.mockResolvedValue({ rows: [] })
 
+    for (const decimalFormat of ['number', 'string'] as const) {
+      for (const sampleIntervalSeconds of [undefined, 60]) {
+        const result = await computeTWAP('XLM/USDC', 60, { decimalFormat, sampleIntervalSeconds })
+        expect(result.twap).toBeNull()
+        expect(result.stale).toBe(true)
+        expect(result.sampleCount).toBe(0)
+        expect(result.inputCount).toBe(0)
+        expect(result.newestInputObservedAt).toBeNull()
+        expect(result.outlierRejected).toBe(0)
+      }
+    }
+  })
+
+  it('marks a carry-in-only window stale even with a generous freshness threshold', async () => {
+    vi.useFakeTimers()
+    const now = new Date('2026-01-01T01:00:00.000Z')
+    vi.setSystemTime(now)
+    const observed = new Date(now.getTime() - 65 * 60_000)
+    mockQuery.mockResolvedValue({ rows: [{ price: '9.25', timestamp: observed }] })
+
+    for (const sampleIntervalSeconds of [undefined, 60]) {
+      const result = await computeTWAP('XLM/USDC', 60, { staleThresholdSeconds: 7200, sampleIntervalSeconds })
+      expect(result.twap).toBe(9.25)
+      expect(result.stale).toBe(true)
+      expect(result.sampleCount).toBe(1)
+      expect(result.newestInputObservedAt).toBe(observed.toISOString())
+    }
+    const exact = await computeTWAP('XLM/USDC', 60, { decimalFormat: 'string', staleThresholdSeconds: 7200 })
+    expect(exact.twap).toBe('9.25')
+    expect(exact.stale).toBe(true)
+  })
+
+  it('returns null and stale when every price is rejected as non-finite', async () => {
+    mockQuery.mockResolvedValue({ rows: [{ price: 'NaN', timestamp: new Date(Date.now() - 1000) }] })
     const result = await computeTWAP('XLM/USDC', 60)
-    expect(result.twap).toBe(0)
-    expect(result.sampleCount).toBe(0)
-    expect(result.outlierRejected).toBe(0)
+    expect(result.twap).toBeNull()
+    expect(result.stale).toBe(true)
+    expect(result.outlierRejected).toBe(1)
   })
 
   it('computes TWAP from several price points', async () => {

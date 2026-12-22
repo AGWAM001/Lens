@@ -161,6 +161,7 @@ function dispatchThresholdDelivery(
   currentPrice: number,
   timestamp: string,
   nowMs: number,
+  network: NetworkName,
 ): void {
   inFlightDeliveryIds.add(wh.id)
   const delivery = deliverThresholdAlert(
@@ -169,6 +170,7 @@ function dispatchThresholdDelivery(
     assetBCode,
     currentPrice,
     timestamp,
+    network,
   )
     .then(async delivered => {
       if (delivered) {
@@ -368,6 +370,7 @@ export async function evaluateAlertsOnce(
           currentPrice,
           timestamp,
           nowMs,
+          network,
         )
       })
     )

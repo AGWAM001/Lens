@@ -1,3 +1,4 @@
+import { legacyReadPriceAccess } from './legacyAccess'
 import type { FastifyInstance } from 'fastify'
 import { resolveDecimalFormat, formatDecimal } from '../utils/decimals'
 import { listCrashes } from '../ingester/restart'
@@ -419,7 +420,7 @@ export async function registerRESTRoutes(app: FastifyInstance) {
     Querystring: { thresholds?: string; liquidityFraction?: string }
   }>(
     '/impact/:assetA/:assetB',
-    { schema: { response: { 200: impactResponseSchema } } },
+    { config: legacyReadPriceAccess(), schema: { response: { 200: impactResponseSchema } } },
     async (req, reply) => {
       const { assetA, assetB } = req.params
       let thresholds: number[] = [1, 5, 10]

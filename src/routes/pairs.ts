@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { getActivePairs, parseAssetStr, makePairKey, registerPair, persistPair, hasPair } from '../pairsRegistry'
 import { pgPool } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
@@ -123,6 +124,22 @@ export async function listPairs(
   return { ok: true, pairs: data, limit, nextCursor, hasMore }
 }
 
+/** Route-level write gate, independent of the optional global API-key hook. */
+async function requirePairAdmin(req: FastifyRequest, reply: FastifyReply) {
+  const expected = process.env.ADMIN_API_KEY
+  const supplied = req.headers['x-admin-key'] ?? req.headers['authorization']?.replace(/^Bearer /, '')
+  const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest()
+  if (!expected || typeof supplied !== 'string' ||
+      !timingSafeEqual(digest(supplied), digest(expected))) {
+    admin_auth_failures_total.inc()
+    return reply.status(401).send({
+      error: 'Unauthorized',
+      code: 'admin_unauthorized',
+      message: 'Provide valid admin authentication.',
+    })
+  }
+}
+
 export async function registerPairsRoutes(app: FastifyInstance) {
   // GET /pairs?cursor=&limit= — list active pairs with their latest price.
   //
@@ -152,20 +169,15 @@ export async function registerPairsRoutes(app: FastifyInstance) {
   // POST /pairs — add a new trading pair at runtime
   app.post<{
     Body: { assetA?: string; assetB?: string }
-  }>('/pairs', async (req, reply) => {
+  }>('/pairs', {
+    // Preserve the existing API-key hook plus the separate legacy admin gate.
+    // Declaring auth: 'admin' would bypass the API-key hook and change credentials.
+    config: { auth: 'api-key' },
+    // preValidation, not onRequest: @fastify/rate-limit appends its onRequest hook
+    // after the route's own, and it has to count every attempt first.
+    preValidation: requirePairAdmin,
+  }, async (req, reply) => {
     const log = req.log.child({ component: 'route:pairs' })
-    // Auth check — read at request time so env can be set after module load
-    const ADMIN_API_KEY = process.env.ADMIN_API_KEY
-    const key = req.headers['x-admin-key'] ?? req.headers['authorization']?.replace(/^Bearer /, '')
-    if (!ADMIN_API_KEY || key !== ADMIN_API_KEY) {
-      admin_auth_failures_total.inc()
-      return reply.status(401).send({
-        error: 'Unauthorized',
-        code: 'admin_unauthorized',
-        message: 'Provide valid admin authentication.',
-      })
-    }
-
     const { assetA: assetAStr, assetB: assetBStr } = req.body ?? {}
 
     if (!assetAStr || !assetBStr) {

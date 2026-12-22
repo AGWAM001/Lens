@@ -10,19 +10,13 @@ import {
 } from '../pagination'
 import { activeNetwork, type NetworkName } from '../config'
 import { findOverlappingGaps } from '../backfill/gaps'
+import { MAX_HISTORY_POINTS } from '../api/history'
 import '../middleware/network' // declares req.network on the FastifyRequest type
 import { formatPrice, formatVolume } from '../pricing/precision'
 import { resolveDecimalFormat, formatDecimal, type DecimalFormat } from '../utils/decimals'
 
 import { apiError } from '../errors'
-const INTERVAL_SECONDS: Record<string, number> = {
-  '1m': 60,
-  '5m': 300,
-  '15m': 900,
-  '1h': 3600,
-  '4h': 14_400,
-  '1d': 86_400,
-}
+import { INTERVAL_SECONDS } from '../candleIntervals'
 
 /**
  * Register the OHLCV candle endpoint.
@@ -90,7 +84,16 @@ export async function registerCandleRoutes(app: FastifyInstance) {
     if (isNaN(to.getTime())) {
       return reply.status(400).send(apiError('invalid_parameter', 'to must be a valid ISO 8601 date'))
     }
-
+    if (from.getTime() > to.getTime()) {
+      return reply.status(400).send(apiError('invalid_parameter', 'from must be before to'))
+    }
+    // Guard against unbounded scans: cap the number of buckets the window can produce.
+    const spanSecs = (to.getTime() - from.getTime()) / 1000
+    if (spanSecs / intervalSecs > MAX_HISTORY_POINTS) {
+      return reply.status(400).send({
+        ...apiError('invalid_parameter', `requested window is too large for interval=${interval} (max ${MAX_HISTORY_POINTS} points); narrow the range or use a coarser interval`),
+      })
+    }
     // $5 is the network predicate in the WHERE clause below. It has to be
     // pushed here, before the optional cursor and the limit, or those take
     // its placeholder and every row is compared against a row count.

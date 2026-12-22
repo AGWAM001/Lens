@@ -61,8 +61,8 @@ export function parseLimit(
   max: number,
 ): { limit: number } | { error: string } {
   if (raw === undefined) return { limit: def }
-  const parsed = parseInt(raw, 10)
-  if (isNaN(parsed)) return { error: 'limit must be a valid integer' }
+  if (!/^-?\d+$/.test(raw)) return { error: 'limit must be a valid integer' }
+  const parsed = Number(raw)
   return { limit: Math.min(Math.max(parsed, 1), max) }
 }
 

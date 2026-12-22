@@ -1083,7 +1083,10 @@ paths:
                     items:
                       $ref: '#/components/schemas/DataGap'
         '400':
-          description: Invalid parameters
+          description: >-
+            Invalid parameters. Also returned when `from` is after `to`, or when
+            the window would produce more than 10000 buckets for the chosen
+            interval; narrow the range or use a larger interval.
         '402':
           $ref: '#/components/responses/PaymentRequired'
         '429':
@@ -2511,20 +2514,25 @@ paths:
         - name: asset
           in: query
           required: true
-          description: Asset code; repeat for each basket member (at least two).
+          description: Asset code; repeat for each basket member (at least two, at most ten). Empty and case-insensitive duplicate codes are rejected.
           schema:
             type: array
+            minItems: 2
+            maxItems: 10
             items:
               type: string
+              minLength: 1
           style: form
           explode: true
           example: [XLM, USDC]
         - name: weight
           in: query
           required: true
-          description: Relative weight for each `asset`, in the same order.
+          description: Positive finite plain decimal weight for each `asset`, in the same order. Scientific notation and other non-decimal forms are rejected.
           schema:
             type: array
+            minItems: 2
+            maxItems: 10
             items:
               type: number
           style: form
@@ -2541,7 +2549,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/BasketResponse'
         '400':
-          description: Missing assets or mismatched/invalid weights
+          description: Missing, empty, repeated or too many assets, or mismatched/invalid weights
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -4343,6 +4351,7 @@ components:
           oneOf:
             - type: number
             - type: string
+          nullable: true
         windowMinutes:
           type: integer
         sampleIntervalSeconds:
@@ -4375,7 +4384,7 @@ components:
           description: Configured staleness threshold in seconds for this response.
         stale:
           type: boolean
-          description: True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds.
+          description: True when there is no usable price, only a carry-in observation, or the newest input reaches the staleness threshold.
         incomplete:
           type: boolean
         gaps:
@@ -5861,10 +5870,12 @@ components:
           example: circle.com
         decimals:
           type: integer
+          description: Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference.
           example: 7
         displayDecimals:
           type: integer
           nullable: true
+          description: Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid.
           example: 2
         status:
           type: string
@@ -5963,9 +5974,11 @@ components:
           nullable: true
         decimals:
           type: integer
+          description: Actual Stellar asset precision used to scale raw amounts; independent of the issuer display preference.
         displayDecimals:
           type: integer
           nullable: true
+          description: Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid.
         status:
           type: string
           enum: [verified, unverified]

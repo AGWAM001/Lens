@@ -1187,8 +1187,14 @@ export const assetMetadataSchema = {
     name: { type: ['string', 'null'] },
     homeDomain: { type: ['string', 'null'] },
     domain: { type: ['string', 'null'] },
-    decimals: { type: 'integer' },
-    displayDecimals: { type: ['integer', 'null'] },
+    decimals: {
+      type: 'integer',
+      description: 'Actual Stellar asset precision used to scale raw amounts. This is independent of the issuer display preference.',
+    },
+    displayDecimals: {
+      type: ['integer', 'null'],
+      description: 'Issuer wallet display hint from stellar.toml display_decimals; an integer from 0 to 7, or null when missing or invalid.',
+    },
     status: { type: 'string', enum: ['verified', 'unverified'] },
     verified: { type: 'boolean' },
     checkedAt: { type: 'string' },
