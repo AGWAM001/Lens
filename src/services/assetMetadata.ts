@@ -33,7 +33,9 @@ export interface AssetMetadata {
   name: string | null
   homeDomain: string | null
   domain: string | null
+  /** Actual Stellar asset precision used to scale raw amounts. */
   decimals: number
+  /** Issuer's optional wallet display hint from stellar.toml; valid values are integers from 0 to 7. */
   displayDecimals: number | null
   status: 'verified' | 'unverified'
   verified: boolean
@@ -283,9 +285,13 @@ export async function resolveAssetMetadata(
           if (typeof matched.name === 'string' && matched.name.trim().length > 0) {
             name = matched.name.trim()
           }
-          if (typeof matched.display_decimals === 'number') {
+          if (
+            typeof matched.display_decimals === 'number' &&
+            Number.isInteger(matched.display_decimals) &&
+            matched.display_decimals >= 0 &&
+            matched.display_decimals <= 7
+          ) {
             displayDecimals = matched.display_decimals
-            decimals = matched.display_decimals
           }
           if (!contractId) {
             const rawContract = matched.contract_id ?? matched.contract
