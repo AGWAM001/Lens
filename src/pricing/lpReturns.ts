@@ -54,10 +54,14 @@ export function estimatedLpReturns(r: LpReturnInputs): LpReturnEstimates {
 
   const reserveB = r.reserve_b == null ? NaN : Number(r.reserve_b)
   const poolValueB = Number.isFinite(reserveB) ? 2 * reserveB : 0
-  const feeBp = Number(r.fee_bp) || 0
+  const feeBp = r.fee_bp == null ? null : Number(r.fee_bp)
   const volumeB = r.window_counter_volume == null ? null : Number(r.window_counter_volume)
   const feeReturn24hPct =
-    poolValueB > 0 && volumeB !== null && Number.isFinite(volumeB)
+    feeBp !== null &&
+    poolValueB > 0 &&
+    volumeB !== null &&
+    Number.isFinite(volumeB) &&
+    Number.isFinite(feeBp)
       ? ((volumeB * feeBp) / 10_000 / poolValueB) * 100
       : null
 
