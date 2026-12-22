@@ -21,6 +21,7 @@ import { createAggregateQueue, startAggregateWorker, scheduleAggregateRefresh } 
 import { createSnapshotRetentionQueue, startSnapshotRetentionWorker, scheduleSnapshotRetention, pruneAllNetworks, SNAPSHOT_RETENTION_DAYS } from './jobs/snapshotRetention'
 import { createVenueReconciliationQueue, startVenueReconciliationWorker, scheduleVenueReconciliation, startInProcessVenueReconciliation } from './jobs/venueReconciliation'
 import { createRateRetentionQueue, startRateRetentionWorker, scheduleRateRetention, pruneAllRateNetworks, RATE_RETENTION_DAYS } from './jobs/lendingRateRetention'
+import { startOracleRetention } from './jobs/oracleRetention'
 import { createAuditRetentionQueue, startAuditRetentionWorker, scheduleAuditRetention, pruneAllAuditTables, AUDIT_TABLES } from './jobs/auditRetention'
 import { POOL_SNAPSHOT_RETENTION_ENABLED, poolSnapshotRetentionJob } from './jobs/poolSnapshotRetention'
 import { startScheduledJob } from './jobs/scheduledJob'
@@ -279,6 +280,12 @@ async function main() {
       setInterval(() => { void safeRatePrune() }, 60 * 60 * 1000).unref()
     }
   }
+
+  // ── Oracle comparison retention ───────────────────────────────────────────
+  // oracle_comparisons is appended on every comparison run
+  // (src/services/oracleComparison.ts). Prunes once at boot and runs hourly
+  // via BullMQ, falling back to an hourly in-process timer if Redis is down.
+  await startOracleRetention(log)
 
   // ── Audit table retention ───────────────────────────────────────────────
   // venue_dispersions, quarantined_price_points and oracle_publications are
