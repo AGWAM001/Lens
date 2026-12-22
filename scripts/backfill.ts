@@ -123,6 +123,14 @@ async function main() {
     if (result.unfillable) {
       console.warn(`⚠️  ${result.message}`)
       console.log('   Result: Unfillable gap recorded with status=permanent.')
+    } else if (!result.success) {
+      console.error(`❌ Backfill failed: ${result.message ?? 'unknown error'}`)
+      console.error(`   Points ingested: ${result.pointsIngested}`)
+      console.error(`   Gaps updated:    ${result.gapsFilled}`)
+      if (result.resumeFrom) {
+        console.error(`   Resume from:     ${result.resumeFrom.toISOString()}`)
+      }
+      process.exitCode = 1
     } else {
       console.log('✅ Backfill complete.')
       console.log(`   Points ingested: ${result.pointsIngested}`)

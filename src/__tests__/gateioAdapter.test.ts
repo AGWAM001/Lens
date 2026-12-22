@@ -152,6 +152,9 @@ describe('Gate.io Adapter - Network & Writing', () => {
       ]),
       'testnet'
     )
+    // Off-chain venue: no price-stream or webhook event (#848).
+    expect(mocks.publishPriceUpdate).not.toHaveBeenCalled()
+    expect(mocks.dispatchPriceUpdate).not.toHaveBeenCalled()
 
     // Test with mainnet
     mocks.upsertPricePoints.mockClear()

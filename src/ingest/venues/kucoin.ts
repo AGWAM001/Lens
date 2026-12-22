@@ -253,7 +253,7 @@ export async function ingestKuCoinPair(
   const points = deriveKuCoinPricePoints(ticker, pair, network)
   if (points.length === 0) return
 
-  await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network)
+  await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network, undefined, false)
 }
 
 export interface KuCoinAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omit<CexAdapter, 'source'> {
@@ -290,7 +290,7 @@ export const kucoinAdapter: KuCoinAdapter = {
   },
 
   async write(points: VenuePricePoint[], _target: WatchedPair, pair: WatchedPair, network: NetworkName): Promise<void> {
-    await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network)
+    await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network, undefined, false)
   },
 
   async ingestPair(pair: WatchedPair, network: NetworkName, signal?: AbortSignal): Promise<void> {

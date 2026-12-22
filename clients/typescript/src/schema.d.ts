@@ -2386,10 +2386,10 @@ export interface operations {
             query?: {
                 /** @description Stellar network to answer for — `testnet` or `mainnet`. Defaults to this instance's configured `STELLAR_NETWORK`. An unrecognised value is rejected with 400. DB-backed reads are currently served from whichever network this instance indexes, even when another is requested. */
                 network?: components["parameters"]["NetworkQuery"];
-                /** @description Return historical time series of TVL when true */
+                /** @description Return historical time series of TVL when true. Must be `true` or `false`; any other value is rejected with 400. */
                 history?: boolean;
-                /** @description Historical lookback window in hours (default 24). When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used. */
-                window?: string;
+                /** @description Historical lookback window in whole hours (default 24). Must be an integer from 1 to 8760; anything else is rejected with 400. When the server prunes old pool snapshots, the window is capped at that retention period; the response's `window` field reports the window actually used. */
+                window?: number;
             };
             header?: never;
             path?: never;
@@ -2414,6 +2414,13 @@ export interface operations {
                         uptimeSeconds: number;
                     };
                 };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

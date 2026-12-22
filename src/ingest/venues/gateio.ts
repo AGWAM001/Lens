@@ -251,7 +251,7 @@ export async function ingestGateioPair(
   const points = deriveGateioPricePoints(ticker, pair, network)
   if (points.length === 0) return
 
-  await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network)
+  await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network, undefined, false)
 }
 
 export interface GateioAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omit<CexAdapter, 'source'> {
@@ -288,7 +288,7 @@ export const gateioAdapter: GateioAdapter = {
   },
 
   async write(points: VenuePricePoint[], _target: WatchedPair, pair: WatchedPair, network: NetworkName): Promise<void> {
-    await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network)
+    await writeVenuePricePoints(GATEIO_VENUE_NAME, points, pair, network, undefined, false)
   },
 
   async ingestPair(pair: WatchedPair, network: NetworkName, signal?: AbortSignal): Promise<void> {

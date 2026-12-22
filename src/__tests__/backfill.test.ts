@@ -426,6 +426,138 @@ describe('Backfill Command & Idempotent Refetch', () => {
     expect(storedGaps[0].status).toBe('filled')
   })
 
+  it('leaves the uncovered part of a gap open when a later page fails, and reports the covered range', async () => {
+    const start = new Date('2026-10-15T00:00:00Z')
+    const end = new Date('2026-10-15T02:00:00Z')
+    const coveredUntil = new Date('2026-10-15T01:00:00Z')
+
+    await recordGaps({
+      network: 'testnet',
+      pair: 'XLM/USDC',
+      source: 'SDEX',
+      gaps: [{ start, end, status: 'open' }],
+    })
+
+    mockHorizonTrades
+      .mockResolvedValueOnce({
+        records: [
+          {
+            id: 'trade-page-1',
+            paging_token: `${(50000n << 32n).toString()}-1`,
+            ledger_close_time: coveredUntil.toISOString(),
+            base_asset_type: 'native',
+            counter_asset_code: 'USDC',
+            price: { n: 25, d: 100 },
+            base_amount: '100',
+            counter_amount: '25',
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error('Horizon returned HTTP 503'))
+
+    const result = await backfill({
+      source: 'SDEX',
+      pair: 'XLM/USDC',
+      start,
+      end,
+      network: 'testnet',
+    })
+
+    expect(result.success).toBe(false)
+    expect(result.pointsIngested).toBe(1)
+    expect(result.coveredUntil?.toISOString()).toBe(coveredUntil.toISOString())
+    expect(result.resumeFrom?.toISOString()).toBe(coveredUntil.toISOString())
+    expect(result.message).toContain('Horizon returned HTTP 503')
+    expect(result.gapsFilled).toBe(1)
+
+    const filled = storedGaps.find(g => g.status === 'filled')
+    const open = storedGaps.find(g => g.status === 'open')
+    expect(filled?.start.toISOString()).toBe(start.toISOString())
+    expect(filled?.end.toISOString()).toBe(coveredUntil.toISOString())
+    expect(open?.start.toISOString()).toBe(coveredUntil.toISOString())
+    expect(open?.end.toISOString()).toBe(end.toISOString())
+  })
+
+  it('treats an AMM body without _embedded.records as a failure and leaves the gap open', async () => {
+    const start = new Date('2026-10-15T00:00:00Z')
+    const end = new Date('2026-10-15T02:00:00Z')
+
+    await recordGaps({
+      network: 'testnet',
+      pair: 'XLM/USDC',
+      source: 'AMM',
+      gaps: [{ start, end, status: 'open' }],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({}),
+      })),
+    )
+
+    try {
+      const result = await backfill({
+        source: 'AMM',
+        pair: 'XLM/USDC',
+        start,
+        end,
+        network: 'testnet',
+      })
+
+      expect(result.success).toBe(false)
+      expect(result.message).toMatch(/_embedded\.records/)
+      expect(result.gapsFilled).toBe(0)
+      expect(storedGaps).toHaveLength(1)
+      expect(storedGaps[0].status).toBe('open')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('treats a non-2xx AMM response as a failure', async () => {
+    const start = new Date('2026-10-15T00:00:00Z')
+    const end = new Date('2026-10-15T02:00:00Z')
+
+    await recordGaps({
+      network: 'testnet',
+      pair: 'XLM/USDC',
+      source: 'AMM',
+      gaps: [{ start, end, status: 'open' }],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 500,
+        headers: { get: () => null },
+        json: async () => ({}),
+      })),
+    )
+
+    try {
+      const result = await backfill({
+        source: 'AMM',
+        pair: 'XLM/USDC',
+        start,
+        end,
+        network: 'testnet',
+      })
+
+      expect(result.success).toBe(false)
+      expect(result.message).toContain('HTTP 500')
+      expect(result.gapsFilled).toBe(0)
+      expect(storedGaps).toHaveLength(1)
+      expect(storedGaps[0].status).toBe('open')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('proves idempotency on re-run: second run inserts 0 points and changes nothing', async () => {
     const start = new Date('2026-10-15T00:00:00Z')
     const end = new Date('2026-10-15T02:00:00Z')
@@ -699,6 +831,7 @@ describe('Backfill ObservedAt & SourceTime Consistency (#655)', () => {
         if (String(url).includes('/liquidity_pools?')) {
           return {
             ok: true,
+            headers: { get: () => null },
             json: async () => ({
               _embedded: { records: [{ id: 'pool-amm-655' }] },
             }),
@@ -708,6 +841,7 @@ describe('Backfill ObservedAt & SourceTime Consistency (#655)', () => {
           const isFirst = !String(url).includes('cursor=5190000099')
           return {
             ok: true,
+            headers: { get: () => null },
             json: async () => ({
               _embedded: {
                 records: isFirst
@@ -726,7 +860,7 @@ describe('Backfill ObservedAt & SourceTime Consistency (#655)', () => {
             }),
           }
         }
-        return { ok: true, json: async () => ({ _embedded: { records: [] } }) }
+        return { ok: true, headers: { get: () => null }, json: async () => ({ _embedded: { records: [] } }) }
       })
     )
 
