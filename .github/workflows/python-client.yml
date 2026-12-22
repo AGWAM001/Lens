@@ -1,0 +1,79 @@
+name: Python client
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'clients/python/**'
+      - '.github/workflows/python-client.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'clients/python/**'
+      - '.github/workflows/python-client.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-client:
+    name: Build & test (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install build and validation tools
+        run: python -m pip install --upgrade pip build twine
+
+      - name: Byte-compile package and tests
+        working-directory: clients/python
+        run: python -m compileall -q lens_client tests
+
+      - name: Build wheel and sdist
+        run: |
+          python -m build clients/python
+          python -m twine check clients/python/dist/*
+
+      - name: Install wheel in a clean environment and verify import
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          python -m venv "$TMP_DIR/venv"
+          "$TMP_DIR/venv/bin/pip" install --no-deps clients/python/dist/*.whl
+          (
+            cd "$TMP_DIR"
+            "$TMP_DIR/venv/bin/python" -c "
+          import pathlib, lens_client
+          from lens_client import (
+              CandleResponse,
+              LensAPIError,
+              LensClient,
+              OracleComparison,
+              OracleQuote,
+              PriceResponse,
+              RouteResponse,
+          )
+          pkg_dir = pathlib.Path(lens_client.__file__).resolve().parent
+          assert (pkg_dir / 'py.typed').is_file(), f'py.typed missing from {pkg_dir}'
+          assert 'venv' in str(pkg_dir), f'imported from unexpected path: {pkg_dir}'
+          assert not (pkg_dir.parent / 'tests').exists(), 'tests package leaked into wheel'
+          print('Verified wheel import from', pkg_dir)
+          "
+          )
+
+      - name: Run unit tests
+        working-directory: clients/python
+        run: python -m unittest discover -v
