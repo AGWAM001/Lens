@@ -323,7 +323,7 @@ describe('ingestPair', () => {
   })
 
   it('calls fetchPoolsFromFactory with correct token addresses', async () => {
-    const mockFetchPools = vi.fn().mockResolvedValue([])
+    const mockFetchPools = vi.fn().mockResolvedValue(fetchOk([]))
 
     await ingestPair(mockPair as any, tokens, factory, mockFetchPools)
 
@@ -348,7 +348,7 @@ describe('ingestPair', () => {
   })
 
   it('skips silently when factory returns no pools', async () => {
-    const mockFetchPools = vi.fn().mockResolvedValue([])
+    const mockFetchPools = vi.fn().mockResolvedValue(fetchOk([]))
 
     await ingestPair(mockPair as any, tokens, factory, mockFetchPools)
 
