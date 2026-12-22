@@ -173,7 +173,9 @@ export async function registerPairsRoutes(app: FastifyInstance) {
     // Preserve the existing API-key hook plus the separate legacy admin gate.
     // Declaring auth: 'admin' would bypass the API-key hook and change credentials.
     config: { auth: 'api-key' },
-    onRequest: requirePairAdmin,
+    // preValidation, not onRequest: @fastify/rate-limit appends its onRequest hook
+    // after the route's own, and it has to count every attempt first.
+    preValidation: requirePairAdmin,
   }, async (req, reply) => {
     const log = req.log.child({ component: 'route:pairs' })
     const { assetA: assetAStr, assetB: assetBStr } = req.body ?? {}

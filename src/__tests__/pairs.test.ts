@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
 
 // vi.mock factories are hoisted — declare all mock fns with vi.hoisted()
 const { mockHasPair, mockRegisterPair, mockPersistPair, mockGetActivePairs, mockQuery } = vi.hoisted(() => ({
@@ -107,6 +108,20 @@ describe('POST /pairs', () => {
     })
 
     expect(res.statusCode).toBe(401)
+  })
+
+  it('counts a refused admin key against the rate limiter', async () => {
+    const app = Fastify({ logger: false })
+    await app.register(rateLimit, { max: 1, timeWindow: '1 minute' })
+    await registerPairsRoutes(app)
+    await app.ready()
+    try {
+      const attempt = () => app.inject({ method: 'POST', url: '/pairs', headers: { 'x-admin-key': 'wrong' }, payload: {} })
+      expect((await attempt()).statusCode).toBe(401)
+      expect((await attempt()).statusCode).toBe(429)
+    } finally {
+      await app.close()
+    }
   })
 
   it('fails closed when the legacy admin credential is not configured', async () => {

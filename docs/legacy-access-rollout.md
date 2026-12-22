@@ -5,7 +5,7 @@
 | Routes | Policy |
 | --- | --- |
 | GET /usage, GET /usage/me | Authenticated API key; caller's own usage only; no new scope |
-| POST /pairs | Existing API key plus separate legacy admin credential (ADMIN_API_KEY). The route-level onRequest gate denies writes before the handler. No new write permission is granted. |
+| POST /pairs | Existing API key plus separate legacy admin credential (ADMIN_API_KEY). The route-level preValidation gate denies writes before the handler, after the rate limiter has counted the request. No new write permission is granted. |
 | GET /impact/{assetA}/{assetB}, /movers, /rates, /rates/{asset}, /correlation, /dispersion, /dispersion/{assetA}/{assetB} | Authenticated API key now; require read:prices after the operator-approved cutover |
 | GET /graphql, POST /graphql | Unchanged: per-field FIELD_SCOPES, intentionally not a route-level scope |
 
