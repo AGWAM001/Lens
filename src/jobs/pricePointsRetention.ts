@@ -149,6 +149,10 @@ async function rollupPricePointsBefore(
   // leaves the stored aggregate standing while its raw rows are pruned. A
   // set at least as large as the stored one still updates, which is what
   // lets a complete hour correct an aggregate another writer left behind.
+  // The size check only protects rows this roll-up wrote. aggregateRefresh.ts
+  // also writes a '1h' row under the minute hh:00, holding the 60 minutes
+  // before it and no venue split (sdex_volume and amm_volume stay 0). Such a
+  // row is always replaced, however large it is.
   const result = await longRunningDb.query(
     `WITH points_to_rollup AS (
        SELECT network, pair_key, date_trunc('hour', timestamp) AS bucket,
@@ -199,6 +203,9 @@ async function rollupPricePointsBefore(
          low_price = LEAST(EXCLUDED.low_price, price_aggregates.low_price)
        WHERE EXCLUDED.trade_count >= COALESCE(price_aggregates.trade_count, 0)
          AND EXCLUDED.volume >= COALESCE(price_aggregates.volume, 0::numeric)
+          OR COALESCE(price_aggregates.sdex_volume, 0::numeric)
+               + COALESCE(price_aggregates.amm_volume, 0::numeric)
+             <> COALESCE(price_aggregates.volume, 0::numeric)
        RETURNING 1
      )
      SELECT
@@ -262,9 +269,12 @@ export async function pruneOldPricePoints(
   let batchNumber = 0
 
   while (true) {
+    // price_points can be partitioned by day, and a ctid is unique only inside
+    // one partition. Without tableoid the delete also removes the rows at the
+    // same position in every other partition, today's included.
     const result = await longRunningDb.query(
       `WITH batch AS (
-         SELECT ctid
+         SELECT tableoid AS part, ctid
          FROM price_points
          WHERE network = $1 AND timestamp < $2
          ORDER BY timestamp
@@ -273,7 +283,7 @@ export async function pruneOldPricePoints(
        )
        DELETE FROM price_points AS points
        USING batch
-       WHERE points.ctid = batch.ctid`,
+       WHERE points.tableoid = batch.part AND points.ctid = batch.ctid`,
       [network, cutoff, batchSize]
     )
 

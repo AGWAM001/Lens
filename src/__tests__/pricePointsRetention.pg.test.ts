@@ -226,4 +226,23 @@ describe.skipIf(!runDbTests)('price points hourly roll-up against Postgres (#753
     expect(await rawCount(pairKey)).toBe(0)
     expect(await aggregates(pairKey)).toEqual(before)
   })
+
+  it('replaces a larger row the refresh job left under the same hour key', async () => {
+    const pairKey = `${PAIR_PREFIX}refresh`
+    const at = -5 * HOUR_MS
+    await pgPool.query(
+      `INSERT INTO price_aggregates (network, pair_key, "window", bucket, vwap, volume, trade_count)
+       VALUES ('testnet', $1, '1h', $2, 9, 100, 50)`,
+      [pairKey, new Date(BUCKET_MS + at)]
+    )
+    await insert([
+      { pairKey, atMs: at + 5 * 60 * 1_000, price: '2', volume: '2' },
+      { pairKey, atMs: at + 25 * 60 * 1_000, price: '3', volume: '2', source: 'AMM' },
+    ])
+    const run = await pruneOldPricePoints(retentionPastBucket(), 'testnet', 100, 0)
+    expect(run).toMatchObject({ rolledUp: 2, pruned: 2 })
+    expect(await aggregates(pairKey)).toEqual([
+      expect.objectContaining({ volume: '4.0000000', trade_count: 2, vwap: '2.500000000000000000' }),
+    ])
+  })
 })

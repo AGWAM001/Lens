@@ -264,6 +264,7 @@ describe('pruneOldPricePoints - rollup before prune, batching, and yielding', ()
       expect(call[1]).toEqual(['mainnet', new Date('2026-11-21T10:00:00.000Z'), 2])
       expect(call[0]).toMatch(/DELETE FROM price_points AS points/i)
       expect(call[0]).toMatch(/LIMIT \$3\s+FOR UPDATE SKIP LOCKED/i)
+      expect(call[0]).toMatch(/points\.tableoid = batch\.part AND points\.ctid = batch\.ctid/i)
       expect(call[0]).toMatch(/network = \$1/i)
     }
 
