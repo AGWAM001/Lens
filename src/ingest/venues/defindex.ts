@@ -42,6 +42,7 @@ import { getRpcServer } from '../../network/clients'
 import { makePairKey } from '../../pairsRegistry'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { defindexVenueDescription } from './descriptions'
 import {
   getLastPrice,
   resetLastPrice,
@@ -52,7 +53,7 @@ import { createLogger } from '../../logger'
 
 const log = createLogger('ingester:defindex')
 
-export const DEFINDEX_SOURCE = 'defindex_vault'
+export const DEFINDEX_SOURCE = defindexVenueDescription.source
 
 // Ephemeral fee-payer account (no real funds needed for simulation).
 const FEE_PAYER_KEYPAIR = Keypair.random()
@@ -418,7 +419,8 @@ async function ingestPairThrottled(
 // ── Adapter ───────────────────────────────────────────────────────────────────
 
 export const defindexAdapter: VenueAdapter<string, DeFindexVaultSnapshot> = {
-  name: 'DeFindex',
+  name: defindexVenueDescription.name,
+  kind: defindexVenueDescription.kind,
   type: 'Vault',
   description: 'DeFindex yield vaults on Soroban, priced per share',
   source: DEFINDEX_SOURCE,
@@ -426,9 +428,7 @@ export const defindexAdapter: VenueAdapter<string, DeFindexVaultSnapshot> = {
   sourceTimeCapability: { status: 'unavailable' },
   classification: 'aggregator',
 
-  isEnabled(network: NetworkName): boolean {
-    return getNetworkConfig(network).defindex?.enabled ?? false
-  },
+  isEnabled: defindexVenueDescription.isEnabled,
 
   getPollIntervalMs(network: NetworkName): number {
     return getNetworkConfig(network).defindex.pollIntervalMs
