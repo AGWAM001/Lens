@@ -41,7 +41,8 @@ Venue adapters report network liveness on `/venues/registry`. A venue is marked 
 ### Snapshot and Partition Retention
 - **Pool Snapshot Pruning**: Historical liquidity pool snapshots older than [`30`](../src/jobs/snapshotRetention.ts#L12) days are pruned hourly in batches of [`1000`](../src/jobs/snapshotRetention.ts#L14) rows.
 - **Price Point Partition Dropping**: Daily `price_points` partitions older than [`30`](../src/partitioning/pricePoints.ts#L5) days are dropped.
-- **Enforcing Code**: [`src/jobs/snapshotRetention.ts`](../src/jobs/snapshotRetention.ts#L12), [`src/partitioning/pricePoints.ts`](../src/partitioning/pricePoints.ts#L5)
+- **Quarantined Price Point Pruning**: Rejected rows in `quarantined_price_points` older than [`30`](../src/jobs/auditRetention.ts#L131) days (`QUARANTINED_PRICE_POINT_RETENTION_DAYS`, minimum floor [`1`](../src/jobs/auditRetention.ts#L33) day) are pruned hourly in bounded batches of [`1000`](../src/jobs/auditRetention.ts#L144) rows (`AUDIT_PRUNE_BATCH_SIZE`) across enabled networks via the BullMQ `audit-retention` worker with an hourly in-process fallback when Redis is unavailable.
+- **Enforcing Code**: [`src/jobs/snapshotRetention.ts`](../src/jobs/snapshotRetention.ts#L12), [`src/partitioning/pricePoints.ts`](../src/partitioning/pricePoints.ts#L5), [`src/jobs/auditRetention.ts`](../src/jobs/auditRetention.ts#L131)
 
 ---
 
@@ -131,6 +132,8 @@ When a data quality guarantee is breached, Lens behaves deterministically:
 | `snapshot_retention_days` | [`30`](../src/jobs/snapshotRetention.ts#L12) | days | [`src/jobs/snapshotRetention.ts:12`](../src/jobs/snapshotRetention.ts#L12) | Retention window for historical pool snapshots |
 | `snapshot_retention_batch_size` | [`1000`](../src/jobs/snapshotRetention.ts#L14) | rows | [`src/jobs/snapshotRetention.ts:14`](../src/jobs/snapshotRetention.ts#L14) | Row limit for batch snapshot pruning statements |
 | `price_points_retention_days` | [`30`](../src/partitioning/pricePoints.ts#L5) | days | [`src/partitioning/pricePoints.ts:5`](../src/partitioning/pricePoints.ts#L5) | Retention window before daily partition drops |
+| `QUARANTINED_PRICE_POINT_RETENTION_DAYS` | [`30`](../src/jobs/auditRetention.ts#L131) | days | [`src/jobs/auditRetention.ts:131`](../src/jobs/auditRetention.ts#L131) | Retention window for `quarantined_price_points` (floor: [`1`](../src/jobs/auditRetention.ts#L33) day) |
+| `AUDIT_PRUNE_BATCH_SIZE` | [`1000`](../src/jobs/auditRetention.ts#L144) | rows | [`src/jobs/auditRetention.ts:144`](../src/jobs/auditRetention.ts#L144) | Row limit for bounded audit retention delete batches |
 | `min_outlier_samples` | [`4`](../src/pricing/twap.ts#L484) | samples | [`src/pricing/twap.ts:484`](../src/pricing/twap.ts#L484) | Minimum samples required for statistical outlier rejection |
 | `iqr_multiplier` | [`1.5`](../src/pricing/twap.ts#L485) | factor | [`src/pricing/twap.ts:485`](../src/pricing/twap.ts#L485) | Interquartile range multiplier for outlier fence |
 | `iqr_min_band_ratio` | [`0.05`](../src/pricing/twap.ts#L487) | fraction of median | [`src/pricing/twap.ts:487`](../src/pricing/twap.ts#L487) | Minimum half-width of the IQR fence, so a zero IQR does not reject every differing price |
