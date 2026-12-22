@@ -1,4 +1,5 @@
 import { Queue, Worker } from 'bullmq'
+import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 import { longRunningDb } from '../db'
 import { activeNetwork, type NetworkName } from '../config'
 import { getEnabledNetworks } from '../network/enabledNetworks'
@@ -221,7 +222,12 @@ function redisConnection() {
 }
 
 export function createAuditRetentionQueue() {
-  return new Queue(QUEUE_NAME, { connection: redisConnection() })
+  // DEFAULT_JOB_OPTIONS: one pinned attempt, and finished jobs
+  // trimmed to a bounded recent count (#695). See ./jobOptions.ts.
+  return new Queue(QUEUE_NAME, {
+    connection: redisConnection(),
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
+  })
 }
 
 /**

@@ -14,6 +14,7 @@ import { config, activeNetwork, type NetworkName } from '../../config'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { gateioVenueDescription } from './descriptions'
 import type { CexAdapter, CexTicker, CexOrderBook } from '../cex'
 import { registerCexAdapter } from '../cex'
 import {
@@ -26,8 +27,8 @@ import { fetchWithTimeout } from '../../fetch'
 
 const log = createLogger('ingester:gateio')
 
-export const GATEIO_VENUE_NAME = 'Gate.io'
-export const GATEIO_SOURCE_NAME = 'Gate.io'
+export const GATEIO_VENUE_NAME = gateioVenueDescription.name
+export const GATEIO_SOURCE_NAME = gateioVenueDescription.source
 export const GATEIO_DEFAULT_API_URL = 'https://api.gateio.ws'
 
 export function _resetLastPrice(): void {
@@ -62,8 +63,7 @@ export function getGateioCredentials(): GateioCredentials | null {
 }
 
 export function hasGateioCredentials(): boolean {
-  const key = process.env.GATEIO_API_KEY
-  return Boolean(key && key.trim())
+  return gateioVenueDescription.isEnabled(activeNetwork)
 }
 
 /**
@@ -260,16 +260,14 @@ export interface GateioAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omi
 
 export const gateioAdapter: GateioAdapter = {
   name: GATEIO_VENUE_NAME,
-  kind: 'orderbook',
+  kind: gateioVenueDescription.kind,
   source: GATEIO_SOURCE_NAME,
   sourceTimeCapability: { status: 'provided', semantic: 'exchange_timestamp' },
   classification: 'primary',
   type: 'Order Book',
   description: 'Gate.io centralized spot exchange',
 
-  isEnabled(_network: NetworkName): boolean {
-    return hasGateioCredentials()
-  },
+  isEnabled: gateioVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs

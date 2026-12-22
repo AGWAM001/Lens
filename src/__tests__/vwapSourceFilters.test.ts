@@ -333,7 +333,7 @@ describe('Issue #652: VWAP on-chain source filters & failure handling', () => {
         expect(params?.[2]).not.toContain('AMM')
         return { rows: [{ source: 'SDEX', vol: '100' }, { source: 'TOTAL', vol: '100' }] }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         expect(params?.[2]).not.toContain('AMM')
         return { rows: [{ sources: '1' }] }
       }

@@ -11,6 +11,7 @@ import { coinbaseAdapter } from './coinbase'
 import type { VenueAdapter } from './types'
 
 export * from './types'
+export * from './descriptions'
 export * from './runner'
 export * from './registry'
 export * from './symbols'

@@ -69,7 +69,7 @@ describe('stale price flag and freshness metadata', () => {
       if (sql.includes('AVG(spot_price::numeric)')) return { rows: [{ amm_price: '0.1' }] }
       if (sql.includes('MAX(timestamp) as last_trade')) return { rows: [{ last_trade: oldTrade, input_count: '5' }] }
       if (sql.includes('GROUP BY source')) return { rows: [{ source: 'SDEX', vol: '100' }] }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) return { rows: [{ sources: '1' }] }
+      if (sql.includes('COUNT(DISTINCT source')) return { rows: [{ sources: '1' }] }
       if (sql.includes('SUM(price::numeric * base_volume::numeric)')) return { rows: [{ vwap: '0.1' }] }
       if (sql.includes('price_24h_ago')) return { rows: [{ price_24h_ago: '0.09', price_now: '0.1' }] }
       return { rows: [] }
@@ -95,7 +95,7 @@ describe('stale price flag and freshness metadata', () => {
       if (sql.includes('AVG(spot_price::numeric)')) return { rows: [{ amm_price: '0.1' }] }
       if (sql.includes('MAX(timestamp) as last_trade')) return { rows: [{ last_trade: recentTrade, input_count: '3' }] }
       if (sql.includes('GROUP BY source')) return { rows: [{ source: 'SDEX', vol: '100' }] }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) return { rows: [{ sources: '1' }] }
+      if (sql.includes('COUNT(DISTINCT source')) return { rows: [{ sources: '1' }] }
       if (sql.includes('SUM(price::numeric * base_volume::numeric)')) return { rows: [{ vwap: '0.1' }] }
       if (sql.includes('price_24h_ago')) return { rows: [{ price_24h_ago: '0.09', price_now: '0.1' }] }
       return { rows: [] }
@@ -144,7 +144,7 @@ describe('stale price flag and freshness metadata', () => {
         if (sql.includes('AVG(spot_price::numeric)')) return { rows: [{ amm_price: '0.1' }] }
         if (sql.includes('MAX(timestamp) as last_trade')) return { rows: [{ last_trade: tradeTime, input_count: '4' }] }
         if (sql.includes('GROUP BY source')) return { rows: [{ source: 'SDEX', vol: '100' }] }
-        if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) return { rows: [{ sources: '1' }] }
+        if (sql.includes('COUNT(DISTINCT source')) return { rows: [{ sources: '1' }] }
         if (sql.includes('SUM(price::numeric * base_volume::numeric)')) return { rows: [{ vwap: '0.1' }] }
         if (sql.includes('price_24h_ago')) return { rows: [{ price_24h_ago: '0.09', price_now: '0.1' }] }
         return { rows: [] }
@@ -187,7 +187,7 @@ describe('stale price flag and freshness metadata', () => {
       if (sql.includes('AVG(spot_price::numeric)')) return { rows: [{ amm_price: '0.1' }] }
       if (sql.includes('MAX(timestamp) as last_trade')) return { rows: [{ last_trade: tradeTime, input_count: '2' }] }
       if (sql.includes('GROUP BY source')) return { rows: [{ source: 'SDEX', vol: '100' }] }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) return { rows: [{ sources: '1' }] }
+      if (sql.includes('COUNT(DISTINCT source')) return { rows: [{ sources: '1' }] }
       if (sql.includes('SUM(price::numeric * base_volume::numeric)')) return { rows: [{ vwap: '0.1' }] }
       if (sql.includes('price_24h_ago')) return { rows: [{ price_24h_ago: '0.09', price_now: '0.1' }] }
       return { rows: [] }

@@ -17,6 +17,7 @@ import {
   price_rejected_total,
 } from './metrics'
 import { config, type NetworkName } from './config'
+import { setBackfillDatabaseHandles } from './backfill/handles'
 import { createLogger } from './logger'
 import { partitionPricePointsByPlausibility } from './ingest/plausibility'
 
@@ -77,7 +78,6 @@ export const prisma = globalForPrisma.prisma ?? new PrismaClient({
   log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
 })
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma
-;(globalThis as any).__lens_prisma = prisma
 
 /**
  * ── Server-side time limits ───────────────────────────────────────────────────
@@ -129,7 +129,9 @@ export const pgPool = new Pool({
   ssl: config.db.url.includes('supabase.com') ? { rejectUnauthorized: false } : undefined,
   ...startupTimeoutOptions(),
 })
-;(globalThis as any).__lens_pgPool = pgPool
+
+// Keep backfill's database dependencies typed and out of globalThis.
+setBackfillDatabaseHandles({ prisma, pgPool })
 
 function requestedStatementTimeoutMs(): number {
   return Number(pgPool.options?.statement_timeout) || 0

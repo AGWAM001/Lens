@@ -8,7 +8,7 @@ vi.mock('../network/clients', () => ({ getHorizonServer: vi.fn() }))
 import { pgPool } from '../db'
 import { getHorizonServer } from '../network/clients'
 import { registerNetworkSelector } from '../middleware/network'
-import { registerBookRoutes } from '../routes/book'
+import { BOOK_AMM_POOLS_SQL, registerBookRoutes } from '../routes/book'
 import { aggregateBookLevels, generateAmmBookLevels } from '../pricing/book'
 
 const ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
@@ -124,6 +124,34 @@ describe('aggregated order book', () => {
     })
   })
 
+  it('rejects an empty or whitespace-only depth or step instead of reading it as zero', async () => {
+    for (const param of ['depth', 'step']) {
+      for (const value of ['', '%20%20']) {
+        const response = await app.inject({
+          method: 'GET',
+          url: `/book/XLM/USDC:${ISSUER}?${param}=${value}`,
+        })
+        expect(response.statusCode, `${param}=${value}`).toBe(400)
+        expect(response.json(), `${param}=${value}`).toMatchObject({
+          code: 'invalid_parameter',
+          error: expect.stringMatching(new RegExp(param)),
+        })
+      }
+    }
+    expect(mockOrderbook).not.toHaveBeenCalled()
+    expect(pgPool.query).not.toHaveBeenCalled()
+  })
+
+  it('still accepts a real zero depth', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: `/book/XLM/USDC:${ISSUER}?depth=0`,
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json().depth).toBe(0)
+  })
+
   it('rejects a malformed issuer or invalid asset code with 400 invalid_parameter', async () => {
     const badIssuer = await app.inject({ method: 'GET', url: '/book/USDC:notanissuer/XLM' })
     expect(badIssuer.statusCode).toBe(400)
@@ -141,5 +169,32 @@ describe('aggregated order book', () => {
 
     expect(mockOrderbook).not.toHaveBeenCalled()
     expect(pgPool.query).not.toHaveBeenCalled()
+  })
+})
+
+describe('BOOK_AMM_POOLS_SQL (#762)', () => {
+  const compact = BOOK_AMM_POOLS_SQL.replace(/\s+/g, ' ')
+
+  it("fetches each pool's newest snapshot with a LATERAL LIMIT 1 probe, never DISTINCT ON over history", () => {
+    expect(compact).not.toContain('DISTINCT ON')
+    expect(compact).toContain('CROSS JOIN LATERAL')
+    expect(compact).toContain(
+      'FROM pool_snapshots ps WHERE ps.network = $1 AND ps.pool_id = known_pools.pool_id ORDER BY ps.timestamp DESC LIMIT 1',
+    )
+  })
+
+  it('bounds the pool-id lookup to a 7-day window plus the newest 1000 AMM points', () => {
+    expect(compact).toContain("observed_at >= NOW() - INTERVAL '7 days'")
+    expect(compact).toContain('ORDER BY observed_at DESC LIMIT 1000')
+    // Both discovery legs stay scoped to this network, pair and source.
+    expect(compact.match(/source = 'AMM'/g)).toHaveLength(2)
+    expect(compact.match(/pair_key = \$2/g)).toHaveLength(2)
+  })
+
+  it('keeps the same columns, one row per pool, ordered by pool_id', () => {
+    expect(compact).toContain(
+      'SELECT latest.pool_id, latest.asset_a, latest.asset_b, latest.reserve_a, latest.reserve_b, latest.fee_bp, latest.timestamp',
+    )
+    expect(compact).toContain('ORDER BY latest.pool_id')
   })
 })

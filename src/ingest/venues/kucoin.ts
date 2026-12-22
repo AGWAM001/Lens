@@ -14,6 +14,7 @@ import { config, activeNetwork, type NetworkName } from '../../config'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { kucoinVenueDescription } from './descriptions'
 import type { CexAdapter, CexTicker, CexOrderBook } from '../cex'
 import { registerCexAdapter } from '../cex'
 import {
@@ -26,8 +27,8 @@ import { fetchWithTimeout } from '../../fetch'
 
 const log = createLogger('ingester:kucoin')
 
-export const KUCOIN_VENUE_NAME = 'KuCoin'
-export const KUCOIN_SOURCE_NAME = 'KuCoin'
+export const KUCOIN_VENUE_NAME = kucoinVenueDescription.name
+export const KUCOIN_SOURCE_NAME = kucoinVenueDescription.source
 export const KUCOIN_DEFAULT_API_URL = 'https://api.kucoin.com'
 
 export function _resetLastPrice(): void {
@@ -62,8 +63,7 @@ export function getKuCoinCredentials(): KuCoinCredentials | null {
 }
 
 export function hasKuCoinCredentials(): boolean {
-  const key = process.env.KUCOIN_API_KEY
-  return Boolean(key && key.trim())
+  return kucoinVenueDescription.isEnabled(activeNetwork)
 }
 
 /**
@@ -262,16 +262,14 @@ export interface KuCoinAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omi
 
 export const kucoinAdapter: KuCoinAdapter = {
   name: KUCOIN_VENUE_NAME,
-  kind: 'orderbook',
+  kind: kucoinVenueDescription.kind,
   source: KUCOIN_SOURCE_NAME,
   sourceTimeCapability: { status: 'provided', semantic: 'exchange_timestamp' },
   classification: 'primary',
   type: 'Order Book',
   description: 'KuCoin centralized spot exchange',
 
-  isEnabled(_network: NetworkName): boolean {
-    return hasKuCoinCredentials()
-  },
+  isEnabled: kucoinVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs

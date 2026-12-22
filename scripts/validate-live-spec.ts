@@ -1,114 +1,33 @@
 import {
   loadOpenApiSpec,
   buildSpecAjv,
-  resolveTestRequest,
-  checkResponseAgainstSpec,
+  resolveLiveSpecBaseUrl,
+  runLiveSpecValidation,
   formatMarkdownReport,
   postOrUpdateGitHubReport,
-  type RouteCheckResult,
-  type ValidationSummary,
 } from '../src/openapi/liveValidator'
 
 async function run() {
   const spec = loadOpenApiSpec()
   const ajv = buildSpecAjv(spec)
-  const baseUrl = (process.env.LIVE_API_URL || process.env.LENS_URL || 'http://localhost:3002').replace(/\/+$/, '')
+  // No hard-coded remote fallback: in CI an unset LIVE_API_URL/LENS_URL
+  // resolves to undefined and the run skips with a ::warning:: instead of
+  // probing a host that is not a Lens deployment. Locally it still defaults
+  // to http://localhost:3002.
+  const baseUrl = resolveLiveSpecBaseUrl()
 
-  console.log(`[live-spec] Target service: ${baseUrl}`)
-  console.log(`[live-spec] Validating documented routes in openapi.yaml against live service...`)
-
-  const results: RouteCheckResult[] = []
-  const paths = Object.keys(spec.paths || {})
-
-  let checkedCount = 0
-  let validCount = 0
-  let mismatchCount = 0
-  let unreachableCount = 0
-
-  for (const path of paths) {
-    const operations = spec.paths[path]
-    for (const [method, operation] of Object.entries(operations)) {
-      if (['parameters', 'summary', 'description', '$ref'].includes(method)) continue
-
-      const resolved = resolveTestRequest(path, method)
-      const targetUrl = `${baseUrl}${resolved.urlPath}`
-      const startTime = Date.now()
-
-      try {
-        const controller = new AbortController()
-        const timeout = setTimeout(() => controller.abort(), 6000)
-
-        const fetchOptions: RequestInit = {
-          method: resolved.method,
-          headers: {
-            'User-Agent': 'Lens-LiveSpecValidator/1.0',
-            ...(resolved.body ? { 'Content-Type': 'application/json' } : {}),
-          },
-          signal: controller.signal,
-        }
-        if (resolved.body) {
-          fetchOptions.body = resolved.body
-        }
-
-        const res = await fetch(targetUrl, fetchOptions)
-        clearTimeout(timeout)
-        const durationMs = Date.now() - startTime
-
-        let body: any = null
-        const contentType = res.headers.get('content-type') || ''
-        if (contentType.includes('application/json')) {
-          try {
-            body = await res.json()
-          } catch {
-            body = null
-          }
-        }
-
-        const check = checkResponseAgainstSpec(ajv, spec, path, method, res.status, body)
-        check.durationMs = durationMs
-        results.push(check)
-
-        checkedCount++
-        if (check.valid) {
-          validCount++
-          console.log(`  ✓ ${method.toUpperCase()} ${resolved.urlPath} [${res.status}] (${durationMs}ms)`)
-        } else {
-          mismatchCount++
-          console.log(`  ✗ ${method.toUpperCase()} ${resolved.urlPath} [${res.status}] - Schema mismatch:`)
-          for (const err of check.errors || []) {
-            console.log(`      path: ${err.path || '/'}, message: ${err.message}`)
-          }
-        }
-      } catch (err: any) {
-        unreachableCount++
-        const durationMs = Date.now() - startTime
-        console.log(`  ⚠ ${method.toUpperCase()} ${resolved.urlPath} - Unreachable (${err.message})`)
-        results.push({
-          path,
-          method,
-          resolvedUrl: resolved.urlPath,
-          status: null,
-          valid: false,
-          skipped: true,
-          skipReason: `Network error: ${err.message}`,
-          durationMs,
-        })
-      }
-    }
+  if (baseUrl) {
+    console.log(`[live-spec] Target service: ${baseUrl}`)
+    console.log(`[live-spec] Validating documented routes in openapi.yaml against live service...`)
   }
 
-  const summary: ValidationSummary = {
-    timestamp: new Date().toISOString(),
-    baseUrl,
-    totalDocumented: paths.length,
-    checked: checkedCount,
-    valid: validCount,
-    mismatched: mismatchCount,
-    unreachable: unreachableCount,
-    results,
+  const result = await runLiveSpecValidation(spec, ajv, { baseUrl })
+  if (result.skipped) {
+    // The ::warning:: line was already logged by the runner.
+    process.exit(0)
   }
 
-  const markdown = formatMarkdownReport(summary)
+  const markdown = formatMarkdownReport(result.summary)
   console.log('\n--- Summary Report ---')
   console.log(markdown)
 

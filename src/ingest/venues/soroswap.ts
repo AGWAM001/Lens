@@ -31,6 +31,7 @@ import { fetchOk, fetchFailed, type FetchResult } from '../fetchResult'
 import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { soroswapVenueDescription } from './descriptions'
 import {
   getLastPrice,
   resetLastPrice,
@@ -495,18 +496,16 @@ export async function ingestPair(
 }
 
 export const soroswapAdapter: VenueAdapter<PoolEntry, [bigint, bigint]> = {
-  name: 'Soroswap',
-  kind: 'amm',
-  source: 'soroswap_amm',
+  name: soroswapVenueDescription.name,
+  kind: soroswapVenueDescription.kind,
+  source: soroswapVenueDescription.source,
   onChain: true,
   sourceTimeCapability: { status: 'unavailable' },
   classification: 'primary',
   type: 'AMM DEX',
   description: 'Soroswap constant-product automated market maker on Soroban',
 
-  isEnabled(network: NetworkName): boolean {
-    return getNetworkConfig(network).soroswap?.enabled ?? false
-  },
+  isEnabled: soroswapVenueDescription.isEnabled,
 
   getPollIntervalMs(network: NetworkName): number {
     return getNetworkConfig(network).soroswap.pollIntervalMs

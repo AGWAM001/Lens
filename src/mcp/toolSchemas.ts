@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { config } from '../config.js';
+import { queryNumber } from '../validation.js';
 
 /**
  * Supported HTTP methods for the `paid_call` tool.
@@ -103,10 +104,11 @@ export type LensGetPoolsArguments = z.infer<typeof LENS_GET_POOLS_ARGUMENTS_SCHE
 /**
  * Screener filters, one per REST query parameter. Coerced so an agent that
  * sends `"1000"` instead of `1000` is understood rather than refused, which is
- * also how the REST route reads them.
+ * also how the REST route reads them. The shared helper leaves a JSON number
+ * (including `0`) untouched and only rejects an empty or whitespace-only
+ * string, which plain coercion would have read as zero.
  */
-const screenerNum = (name: string) =>
-  z.coerce.number({ error: `${name} must be a valid number` }).optional();
+const screenerNum = (name: string) => queryNumber(name).optional();
 
 export const LENS_SCREEN_PAIRS_ARGUMENTS_SCHEMA = z
   .object({

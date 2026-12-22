@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Fastify from 'fastify'
+import { setBackfillDatabaseHandles, type BackfillDatabaseHandles } from '../backfill/handles'
 
 const { mockPrisma, mockPgPool, mockUpsertPricePoints, storedGaps, storedPoints } = vi.hoisted(() => {
   interface StoredGap {
@@ -178,9 +179,15 @@ vi.mock('../db', () => ({
   upsertPricePoints: mockUpsertPricePoints,
 }))
 
-// Attach mocks to globalThis so gaps.ts and db.ts share them cleanly
-;(globalThis as any).__lens_prisma = mockPrisma
-;(globalThis as any).__lens_pgPool = mockPgPool
+// Inject the backfill dependencies without importing src/db.ts in this suite.
+function installMockBackfillDatabaseHandles() {
+  setBackfillDatabaseHandles({
+    prisma: mockPrisma as unknown as BackfillDatabaseHandles['prisma'],
+    pgPool: mockPgPool as unknown as BackfillDatabaseHandles['pgPool'],
+  })
+}
+
+installMockBackfillDatabaseHandles()
 
 const mockHorizonTrades = vi.fn()
 vi.mock('../network/clients', () => ({
@@ -214,8 +221,7 @@ describe('Gap Detection & Idempotent Recording', () => {
     storedGaps.length = 0
     storedPoints.length = 0
     vi.clearAllMocks()
-    ;(globalThis as any).__lens_prisma = mockPrisma
-    ;(globalThis as any).__lens_pgPool = mockPgPool
+    installMockBackfillDatabaseHandles()
   })
 
   it('determines source history support correctly', () => {
@@ -352,8 +358,7 @@ describe('Backfill Command & Idempotent Refetch', () => {
     storedGaps.length = 0
     storedPoints.length = 0
     vi.clearAllMocks()
-    ;(globalThis as any).__lens_prisma = mockPrisma
-    ;(globalThis as any).__lens_pgPool = mockPgPool
+    installMockBackfillDatabaseHandles()
   })
 
   it('validates input ranges (start < end, not in future)', async () => {
@@ -487,8 +492,7 @@ describe('Permanent Gaps (Non-history Sources)', () => {
     storedGaps.length = 0
     storedPoints.length = 0
     vi.clearAllMocks()
-    ;(globalThis as any).__lens_prisma = mockPrisma
-    ;(globalThis as any).__lens_pgPool = mockPgPool
+    installMockBackfillDatabaseHandles()
   })
 
   it('marks newly detected gaps for non-history sources as permanent', async () => {
@@ -535,8 +539,7 @@ describe('Incomplete Window Declarations in API Responses', () => {
     storedGaps.length = 0
     storedPoints.length = 0
     vi.clearAllMocks()
-    ;(globalThis as any).__lens_prisma = mockPrisma
-    ;(globalThis as any).__lens_pgPool = mockPgPool
+    installMockBackfillDatabaseHandles()
   })
 
   async function buildTestApp() {
@@ -640,8 +643,7 @@ describe('Backfill ObservedAt & SourceTime Consistency (#655)', () => {
     storedGaps.length = 0
     storedPoints.length = 0
     vi.clearAllMocks()
-    ;(globalThis as any).__lens_prisma = mockPrisma
-    ;(globalThis as any).__lens_pgPool = mockPgPool
+    installMockBackfillDatabaseHandles()
   })
 
   it('stamps backfilled SDEX trades with ledger_close_time for observedAt and sourceTime, landing in the historical candle hour', async () => {

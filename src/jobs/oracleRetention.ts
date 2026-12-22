@@ -1,4 +1,5 @@
 import { Queue, Worker } from 'bullmq'
+import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 // Retention is deliberate long work: longRunningDb runs each statement with
 // DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS (default: no limit) instead of the
 // pool-wide DB_STATEMENT_TIMEOUT_MS that guards request traffic.
@@ -7,7 +8,7 @@ import { activeNetwork, type NetworkName } from '../config'
 import { getEnabledNetworks } from '../network/enabledNetworks'
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
-import { scheduleRetentionJob } from './scheduleRetentionJob'
+import { RETENTION_JOB_INTERVAL_MS, scheduleRetentionJob } from './scheduleRetentionJob'
 
 const log = createLogger('job:oracle-retention')
 
@@ -86,9 +87,25 @@ export async function pruneOldOracleComparisons(
 
 /**
  * Prunes oracle comparisons across all enabled networks.
+ *
+ * Single-flight: the boot pass and the immediate scheduled run would otherwise
+ * drain the same table at once. A second caller joins the run in progress.
  */
-export async function pruneAllNetworksOracleComparisons(
+let pruneInFlight: Promise<Partial<Record<NetworkName, number>>> | null = null
+
+export function pruneAllNetworksOracleComparisons(
   retentionDays: number = ORACLE_COMPARISON_RETENTION_DAYS
+): Promise<Partial<Record<NetworkName, number>>> {
+  if (pruneInFlight) return pruneInFlight
+
+  pruneInFlight = pruneAllNetworksOracleComparisonsOnce(retentionDays).finally(() => {
+    pruneInFlight = null
+  })
+  return pruneInFlight
+}
+
+async function pruneAllNetworksOracleComparisonsOnce(
+  retentionDays: number
 ): Promise<Partial<Record<NetworkName, number>>> {
   const counts: Partial<Record<NetworkName, number>> = {}
   const errors: Error[] = []
@@ -111,12 +128,11 @@ export async function pruneAllNetworksOracleComparisons(
 }
 
 export function createOracleRetentionQueue() {
-  // One attempt, pinned: BullMQ's default is already 1, but a failed hourly
-  // run must be stored as failed, not retried forever — the next repeat
-  // fires on schedule. See src/jobs/jobMetrics.ts.
+  // DEFAULT_JOB_OPTIONS: one pinned attempt, and finished jobs
+  // trimmed to a bounded recent count (#695). See ./jobOptions.ts.
   return new Queue(QUEUE_NAME, {
     connection: redisConnection(),
-    defaultJobOptions: { attempts: 1 },
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
   })
 }
 
@@ -151,4 +167,72 @@ export function startOracleRetentionWorker() {
 /** Schedules the oracle comparisons prune to run hourly (and once on startup). */
 export async function scheduleOracleRetention(queue: Queue) {
   await scheduleRetentionJob(queue, { jobName: 'prune', jobId: 'oracle-retention:prune' })
+}
+
+export interface OracleRetentionHandle {
+  path: 'redis_queue' | 'in_process'
+  stop: () => Promise<void>
+}
+
+/**
+ * Starts oracle_comparisons retention: runs one prune at boot (backgrounded,
+ * catching and logging failures), then tries to start the BullMQ queue and
+ * worker. If Redis is unavailable, closes anything created and falls back to
+ * an hourly in-process timer with `.unref()`.
+ */
+export async function startOracleRetention(
+  startupLog: ReturnType<typeof createLogger> = log
+): Promise<OracleRetentionHandle> {
+  const safeOraclePrune = async () => {
+    // Metered per network inside pruneAllNetworksOracleComparisons()
+    // (src/jobs/jobMetrics.ts), exactly as for the queue worker — no second
+    // wrapper here, it would double-count. The catch stays because a timer
+    // has no BullMQ to report the failure to; the run is already counted as
+    // a failure.
+    try {
+      const counts = await pruneAllNetworksOracleComparisons()
+      for (const [network, pruned] of Object.entries(counts)) {
+        if (pruned && pruned > 0) {
+          startupLog.info(
+            { network, pruned, retentionDays: ORACLE_COMPARISON_RETENTION_DAYS },
+            'pruned oracle comparisons older than retention window'
+          )
+        }
+      }
+    } catch (err) {
+      startupLog.error({ err }, 'oracle comparisons prune failed')
+    }
+  }
+
+  // Backgrounded so boot does not wait on draining a large backlog.
+  // safeOraclePrune catches and logs its own failures, so it cannot reject unhandled.
+  void safeOraclePrune()
+
+  let oracleRetentionQueue: ReturnType<typeof createOracleRetentionQueue> | undefined
+  let oracleRetentionWorker: ReturnType<typeof startOracleRetentionWorker> | undefined
+  try {
+    oracleRetentionQueue = createOracleRetentionQueue()
+    oracleRetentionWorker = startOracleRetentionWorker()
+    await scheduleOracleRetention(oracleRetentionQueue)
+    startupLog.info('oracle comparisons retention worker started')
+    const queue = oracleRetentionQueue
+    const worker = oracleRetentionWorker
+    return {
+      path: 'redis_queue',
+      stop: async () => {
+        await Promise.allSettled([queue.close(), worker.close()])
+      },
+    }
+  } catch (err) {
+    startupLog.warn({ err }, 'oracle comparisons retention worker unavailable; falling back to hourly in-process prune')
+    await Promise.allSettled([oracleRetentionQueue?.close(), oracleRetentionWorker?.close()])
+    const timer = setInterval(() => { void safeOraclePrune() }, RETENTION_JOB_INTERVAL_MS)
+    timer.unref()
+    return {
+      path: 'in_process',
+      stop: async () => {
+        clearInterval(timer)
+      },
+    }
+  }
 }

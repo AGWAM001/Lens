@@ -42,6 +42,7 @@ import { getNetworkConfig, activeNetwork, type NetworkName } from '../../config'
 import { getRpcServer } from '../../network/clients'
 import type { AssetId, WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { phoenixVenueDescription } from './descriptions'
 import {
   getLastPrice,
   resetLastPrice,
@@ -464,7 +465,13 @@ export function derivePhoenixPricePoints(
       observedAt: now,
       sourceTime: null,
       timestamp: now,
-      eventId: `phoenix-${raw.poolAddress}-${Date.now()}`,
+      // #633: the reserves ARE the pool state, so a snapshot's identity is
+      // derived from them. `a` and `b` are in the pair's asset order (after the
+      // optional swap), so the id does not change when the pool stores the pair
+      // the other way round. Never Date.now()/random: a replayed batch or an
+      // overlapping instance reading the same state must collide on the unique
+      // index instead of inserting a duplicate.
+      eventId: `phoenix-${raw.poolAddress}-${a}-${b}`,
     },
   ]
 }
@@ -532,17 +539,16 @@ export async function ingestPhoenixPair(
 // ── Adapter ───────────────────────────────────────────────────────────────────
 
 export const phoenixAdapter: VenueAdapter<PhoenixPool, PhoenixReserves> = {
-  name: 'Phoenix',
+  name: phoenixVenueDescription.name,
+  kind: phoenixVenueDescription.kind,
   type: 'Liquidity Pool',
   description: 'Phoenix AMM pools on Soroban',
-  source: 'phoenix_amm',
+  source: phoenixVenueDescription.source,
   onChain: true,
   sourceTimeCapability: { status: 'unavailable' },
   classification: 'primary',
 
-  isEnabled(network: NetworkName): boolean {
-    return getNetworkConfig(network).phoenix?.enabled ?? false
-  },
+  isEnabled: phoenixVenueDescription.isEnabled,
 
   getPollIntervalMs(network: NetworkName): number {
     return getNetworkConfig(network).phoenix.pollIntervalMs

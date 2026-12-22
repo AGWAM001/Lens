@@ -37,6 +37,8 @@ Declared names and signatures are the spec's, not adaptations:
 | `prices` | `(Asset, u32) -> Option<Vec<PriceData>>` | The last *n* records, newest first. |
 | `lastprice` | `(Asset) -> Option<PriceData>` | The current feed value. |
 | `last_report` | `(Asset) -> Option<Report>` | Lens-specific: provenance of the last write (see 1.4). |
+| `admin` | `() -> Option<Address>` | Lens-specific: the admin set by `initialize`; `None` before it has run (see 1.6). |
+| `publisher` | `() -> Option<Address>` | Lens-specific: the publisher set by `set_publisher`; `None` until one is set, with no admin fallback (see 1.6). |
 
 A deviation-triggered feed is deliberately non-uniform — there is no record at
 every tick — so `price(asset, timestamp)` answers with the value that was **in
@@ -138,11 +140,36 @@ ahead of the ledger cannot hand consumers a price that never ages.
   changing the contract address**, which SEP-40 requires ("smart contract
   consumers should only be expected to change their price feed aggregator address
   if they would like to change oracle providers").
+- `admin() -> Option<Address>` — read-only, unauthenticated; the admin set by
+  `initialize`, or `None` before it has run.
+- `publisher() -> Option<Address>` — read-only, unauthenticated; the publisher
+  set by `set_publisher`, or `None` until one is set.
+
+The publisher getter deliberately has **no fallback**: while `report` falls
+back to the admin when no publisher is set, `publisher()` returns `None` in
+that state rather than the admin address, so an operator verifying a
+deployment can tell an explicitly configured hot key apart from the admin
+fallback — the state where the cold key is signing every write.
+
+Admin changes are also published as events, in the same topic shape as
+`report`'s `("lens_oracle", "report")` event, so a rotation or an upgrade is
+visible to an indexer without replaying storage:
+
+| Event topics | Data | Published when |
+| --- | --- | --- |
+| `("lens_oracle", "set_publisher")` | the new publisher `Address` | `set_publisher` succeeds |
+| `("lens_oracle", "upgrade")` | the new WASM hash (`BytesN<32>`) | `upgrade` succeeds, before the WASM is swapped |
+
+A call that fails authorization — or that is made before `initialize`, when
+there is no admin to authorize against — aborts and publishes neither event.
 
 `report` authorizes exactly one address: the publisher when one is set, the
 admin otherwise. Tests assert both halves of that — that a write carrying no
 publisher authorization does not land, and that the address the feed demands is
-the publisher and not the transaction's signer.
+the publisher and not the transaction's signer. They also cover the getters
+(including the no-publisher and uninitialized `None` states), unauthorized
+`set_publisher`/`upgrade` calls leaving the stored publisher and the event
+log untouched, and both admin events.
 
 ### 1.7 Storage
 
@@ -329,7 +356,7 @@ groups:
 ```bash
 cd oracle/contract
 cargo build --release --target wasm32v1-none
-cargo test --lib          # 20 tests, no network needed
+cargo test --lib          # 26 tests, no network needed
 ```
 
 The release profile in `Cargo.toml` is the one Soroban wants: `opt-level = "z"`,
@@ -362,10 +389,14 @@ soroban contract invoke --id "$FEED" --source "$ADMIN_ACCOUNT" --network testnet
 soroban contract invoke --id "$FEED" --source "$ADMIN_ACCOUNT" --network testnet -- \
   set_publisher --publisher "$PUBLISHER_ACCOUNT"
 
-# 4. Read the parameters back before letting Lens near it.
+# 4. Read the parameters back before letting Lens near it. `admin` and
+# `publisher` should print the two accounts from steps 2–3 (`publisher` prints
+# null until step 3 has run — it does not fall back to the admin).
 soroban contract invoke --id "$FEED" --source "$ADMIN_ACCOUNT" --network testnet -- base
 soroban contract invoke --id "$FEED" --network testnet -- decimals
 soroban contract invoke --id "$FEED" --network testnet -- resolution
+soroban contract invoke --id "$FEED" --network testnet -- admin
+soroban contract invoke --id "$FEED" --network testnet -- publisher
 ```
 
 Recommended values, matching the contract's test suite and the scaling in

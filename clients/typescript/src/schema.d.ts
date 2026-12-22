@@ -4581,7 +4581,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetsResponse"];
                 };
             };
-            /** @description Invalid request parameters */
+            /** @description Invalid request parameters (for example, `verified` is not one of `true`, `false`, `1`, `0`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4621,7 +4621,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetDetailResponse"];
                 };
             };
-            /** @description Invalid asset code or parameters */
+            /** @description Invalid asset code or parameters (for example, a malformed issuer address or more than one `:` in `code`) */
             400: {
                 headers: {
                     [name: string]: unknown;

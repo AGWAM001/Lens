@@ -139,6 +139,29 @@ describe('GET /screener', () => {
     await app.close()
   })
 
+  it('rejects an empty or whitespace-only filter or limit instead of reading it as zero', async () => {
+    const app = await buildApp()
+    for (const param of ['volume', 'change_24h_min', 'change_24h_max', 'price_min', 'price_max', 'liquidity', 'limit']) {
+      for (const value of ['', '%20%20']) {
+        const res = await app.inject({ method: 'GET', url: `/screener?${param}=${value}` })
+        expect(res.statusCode, `${param}=${value}`).toBe(400)
+        expect(res.json().error, `${param}=${value}`).toMatch(new RegExp(`Invalid ${param}:`))
+        expect(res.json().code).toBe('VALIDATION_ERROR')
+      }
+    }
+    expect(mockQuery).not.toHaveBeenCalled()
+    await app.close()
+  })
+
+  it('still accepts a real zero filter', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/screener?price_min=0' })
+
+    expect(res.statusCode).toBe(200)
+    expect(lastCall().params).toContain(0)
+    await app.close()
+  })
+
   it('clamps limit to 100 instead of rejecting it', async () => {
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: '/screener?limit=500' })

@@ -5,8 +5,8 @@
  * reached used to come back identical — `[]` or `null` — so the caller could
  * not tell them apart, and the aggregate quietly reweighted onto whichever
  * venues did answer. Every fetch that #329 covers (Horizon AMM pools, the
- * Soroswap token list, Aquarius pools, the Reflector oracle) now returns this
- * instead:
+ * Soroswap token list, Aquarius pools, the Reflector oracle), and SDEX trades
+ * since #635, now returns this instead:
  *
  * - `{ ok: true, data }` — the upstream answered. `data` may be empty (`[]`,
  *   `null`): that is a real, reportable "there is nothing here".

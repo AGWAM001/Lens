@@ -1,11 +1,12 @@
 import type { NetworkName } from '../config'
+import { getBackfillDatabaseHandles } from './handles'
 
 function getPrisma() {
-  return (globalThis as any).__lens_prisma
+  return getBackfillDatabaseHandles()?.prisma
 }
 
 function getPgPool() {
-  return (globalThis as any).__lens_pgPool
+  return getBackfillDatabaseHandles()?.pgPool
 }
 import type { GapRecord, GapStatus, OverlappingGapSummary } from './types'
 

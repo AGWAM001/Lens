@@ -112,7 +112,7 @@ describe('Issue #248: Decimal values cross API boundary as JSON numbers', () => 
       if (sql.includes('GROUP BY source')) {
         return { rows: [{ source: 'SDEX', vol: '150.5' }] }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         return { rows: [{ sources: '2' }] }
       }
       return { rows: [] }
@@ -148,7 +148,7 @@ describe('Issue #248: Decimal values cross API boundary as JSON numbers', () => 
       if (sql.includes('GROUP BY source')) {
         return { rows: [{ source: 'SDEX', vol: '500.123456789012345678' }] }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         return { rows: [{ sources: '3' }] }
       }
       return { rows: [] }
@@ -191,7 +191,7 @@ describe('Issue #248: Decimal values cross API boundary as JSON numbers', () => 
       if (sql.includes('GROUP BY source')) {
         return { rows: [{ source: 'SDEX', vol: '100' }] }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         return { rows: [{ sources: '1' }] }
       }
       return { rows: [] }
@@ -225,7 +225,7 @@ describe('Issue #248: Decimal values cross API boundary as JSON numbers', () => 
       if (sql.includes('GROUP BY source')) {
         return { rows: [{ source: 'SDEX', vol: '100' }] }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         return { rows: [{ sources: '1' }] }
       }
       return { rows: [] }
@@ -256,7 +256,7 @@ describe('Issue #248: Decimal values cross API boundary as JSON numbers', () => 
       if (sql.includes('GROUP BY source')) {
         return { rows: [{ source: 'SDEX', vol: '100' }] }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         return { rows: [{ sources: '1' }] }
       }
       return { rows: [] }
@@ -410,7 +410,7 @@ describe('Issue #248: Decimal values cross API boundary as JSON numbers', () => 
           ],
         }
       }
-      if (sql.includes('COUNT(DISTINCT COALESCE(pool_id')) {
+      if (sql.includes('COUNT(DISTINCT source')) {
         return { rows: [{ sources: '2' }] }
       }
       return { rows: [] }

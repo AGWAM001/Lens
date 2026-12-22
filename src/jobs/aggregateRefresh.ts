@@ -1,4 +1,5 @@
 import { Queue, Worker } from 'bullmq'
+import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 import { config, getNetworkConfig, type NetworkName } from '../config'
 import { prisma } from '../db'
 import { setCachedPrice } from '../redis'
@@ -27,12 +28,11 @@ function redisConnection() {
 }
 
 export function createAggregateQueue(network: NetworkName) {
-  // One attempt, pinned: BullMQ's default is already 1, but a failed run
-  // must be stored as failed, not retried forever — the next repeat fires
-  // on schedule. See src/jobs/jobMetrics.ts.
+  // DEFAULT_JOB_OPTIONS: one pinned attempt, and finished jobs
+  // trimmed to a bounded recent count (#695). See ./jobOptions.ts.
   return new Queue(queueName(network), {
     connection: redisConnection(),
-    defaultJobOptions: { attempts: 1 },
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
   })
 }
 

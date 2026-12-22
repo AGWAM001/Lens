@@ -48,8 +48,9 @@ import {
 } from '../ingest/cycleDeadline'
 import { startVenueAdapter, writeVenuePricePoints } from '../ingest/venues/runner'
 import type { VenueAdapter } from '../ingest/venues/types'
-import { ingestPair as sdexIngestPair } from '../ingest/venues/sdex'
-import { ingester_abandoned_cycles_total } from '../metrics'
+import { ingestPair as sdexIngestPair, sdexAdapter } from '../ingest/venues/sdex'
+import { ingester_abandoned_cycles_total, ingest_errors_total } from '../metrics'
+import { getFailedSources, resetSourceFailures } from '../ingest/sourceFailures'
 
 // Full issuer — never elide an address in a fixture (#351 house rule).
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
@@ -287,6 +288,55 @@ describe('getCycleDeadlineMs — configurable per ingester (#351)', () => {
 })
 
 describe('error propagation', () => {
+  it('a Horizon 429 on SDEX counts a rate_limit error and backs the cycle off (#635)', async () => {
+    resetSourceFailures()
+    ingest_errors_total.reset()
+    // The SDK's NetworkError shape for a 429: status text as the message,
+    // Horizon problem body as `.response` — no "429" for the runner's
+    // message regex to find until sdex.ts rethrows it as a rate limit.
+    mocks.sdexCall.mockRejectedValue(
+      Object.assign(new Error('Too Many Requests'), {
+        response: { status: 429, title: 'Rate Limit Exceeded' },
+      }),
+    )
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stop = new AbortController()
+      const loop = startVenueAdapter(sdexAdapter, 'testnet', { stopSignal: stop.signal })
+
+      // First cycle fails at once; the runner counts it and sleeps out the
+      // 10s backoff instead of retrying at the 5s poll interval.
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.sdexCall).toHaveBeenCalledTimes(1)
+      let metric = await ingest_errors_total.get()
+      expect(metric.values).toEqual([
+        expect.objectContaining({
+          labels: { venue: 'SDEX', network: 'testnet', category: 'rate_limit' },
+          value: 1,
+        }),
+      ])
+      expect(getFailedSources('testnet', pair.pairKey)).toEqual(['SDEX'])
+      expect(mocks.setIndexerCursor).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(mocks.sdexCall).toHaveBeenCalledTimes(1)
+
+      // Backoff over: the next cycle runs, fails the same way, counts again.
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mocks.sdexCall).toHaveBeenCalledTimes(2)
+      metric = await ingest_errors_total.get()
+      expect(metric.values[0].value).toBe(2)
+
+      stop.abort()
+      await vi.advanceTimersByTimeAsync(20_000)
+      await loop
+    } finally {
+      vi.useRealTimers()
+      resetSourceFailures()
+    }
+  })
+
   it('rethrows cycle errors untouched so the runner keeps its backoff', async () => {
     await expect(
       runCycleWithDeadline({

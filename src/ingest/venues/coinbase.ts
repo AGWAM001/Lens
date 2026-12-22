@@ -17,10 +17,11 @@
  * Issue: #644
  */
 
-import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../../config'
+import { config, activeNetwork, type NetworkName } from '../../config'
 import { createLogger } from '../../logger'
 import type { AssetId, WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { coinbaseVenueDescription } from './descriptions'
 import { CoinbaseAdapter, type CoinbaseProduct, type CoinbaseTicker } from '../cex/coinbase'
 import {
   getLastPrice,
@@ -31,15 +32,14 @@ import {
 
 const log = createLogger('ingester:coinbase')
 
-export const COINBASE_VENUE_NAME = 'Coinbase'
-export const COINBASE_SOURCE_NAME = 'coinbase_cex'
+export const COINBASE_VENUE_NAME = coinbaseVenueDescription.name
+export const COINBASE_SOURCE_NAME = coinbaseVenueDescription.source
 
 const NETWORKS: readonly NetworkName[] = ['testnet', 'mainnet']
 
 /** Whether the Coinbase venue is switched on for `network`. */
 export function isCoinbaseEnabled(network: NetworkName): boolean {
-  // Optional chaining: tests stub getNetworkConfig with partial blocks.
-  return getNetworkConfig(network).coinbase?.enabled === true
+  return coinbaseVenueDescription.isEnabled(network)
 }
 
 /**
@@ -196,7 +196,7 @@ export async function ingestCoinbasePair(
 
 export const coinbaseAdapter: VenueAdapter<CoinbaseProduct, CoinbaseTicker> = {
   name: COINBASE_VENUE_NAME,
-  kind: 'orderbook',
+  kind: coinbaseVenueDescription.kind,
   source: COINBASE_SOURCE_NAME,
   // An exchange quote, not a Stellar trade: never part of the published
   // on-chain price, the TWAP/VWAP or the last-trade age (#742). Stated here
@@ -209,9 +209,7 @@ export const coinbaseAdapter: VenueAdapter<CoinbaseProduct, CoinbaseTicker> = {
   description:
     'Coinbase Exchange centralized spot exchange (public ticker, no API key); off unless enabled per network',
 
-  isEnabled(network: NetworkName): boolean {
-    return isCoinbaseEnabled(network)
-  },
+  isEnabled: coinbaseVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs

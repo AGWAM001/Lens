@@ -4,10 +4,60 @@ import { config, type NetworkName } from '../config'
 import { X402_NETWORK_LABEL, paymentAddressFor, getX402ResourceServer } from '../x402/network'
 import { resolveNetworkName } from '../middleware/network'
 import { fanOutManager } from '../ws/fanout'
+import { getActivePairs } from '../pairsRegistry'
 import { v4 as uuid } from 'uuid'
 import { createInternalErrorBody, getCorrelationId } from '../errors'
 
 const FACILITATOR_URL = process.env.X402_FACILITATOR_URL ?? 'https://x402.org/facilitator'
+
+/** Per-connection limits so a client cannot grow server memory. */
+const MAX_PAIRS_PER_CONNECTION = 32
+const MAX_MESSAGE_BYTES = 4096
+
+function normaliseCodePair(value: string): string | null {
+  const parts = value.split('/')
+  if (parts.length !== 2) return null
+  const a = parts[0].trim().toUpperCase()
+  const b = parts[1].trim().toUpperCase()
+  if (!a || !b) return null
+  return [a, b].sort().join('/')
+}
+
+/**
+ * Resolve a requested pair against the pairs this network watches.
+ *
+ * Accepts the full pair key (`USDC:ISSUER/XLM`) or the short code form
+ * (`USDC/XLM`) when exactly one watched pair has those codes. Returns the
+ * canonical key the fan-out manager routes events with.
+ */
+function resolveWatchedPair(requested: string, network: NetworkName): string | null {
+  const trimmed = requested.trim()
+  if (!trimmed) return null
+  const watched = getActivePairs(network)
+  const upper = trimmed.toUpperCase()
+  const exact = watched.find(p => p.pairKey === trimmed || p.pairKey.toUpperCase() === upper)
+  if (exact) return exact.pairKey
+
+  const codePair = normaliseCodePair(upper)
+  if (!codePair) return null
+  const matches = watched.filter(p =>
+    [p.assetA.code.toUpperCase(), p.assetB.code.toUpperCase()].sort().join('/') === codePair
+  )
+  return matches.length === 1 ? matches[0].pairKey : null
+}
+
+function parseQueryPairs(raw: unknown): string[] {
+  const values = Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw]
+  const pairs: string[] = []
+  for (const value of values) {
+    if (typeof value !== 'string') continue
+    for (const part of value.split(',')) {
+      const trimmed = part.trim()
+      if (trimmed.length > 0 && !pairs.includes(trimmed)) pairs.push(trimmed)
+    }
+  }
+  return pairs
+}
 
 export async function registerWebSocket(app: FastifyInstance) {
   await app.register(websocket)
@@ -76,12 +126,49 @@ export async function registerWebSocket(app: FastifyInstance) {
   })
 
   function setupStream(socket: any, req: FastifyRequest, network: NetworkName) {
+    const sendError = (code: string, message: string) => {
+      if (socket.readyState === 1) {
+        socket.send(JSON.stringify({ type: 'error', code, message }))
+      }
+    }
+
+    const requestedPairs = parseQueryPairs((req.query as any)?.pairs)
+    let selectedPairs: string[] = ['*']
+    if (requestedPairs.length > 0) {
+      if (requestedPairs.length > MAX_PAIRS_PER_CONNECTION) {
+        socket.send(JSON.stringify({
+          type: 'error',
+          status: 400,
+          code: 'too_many_pairs',
+          message: `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`,
+        }))
+        socket.close()
+        return
+      }
+      const resolvedPairs: string[] = []
+      for (const rawPair of requestedPairs) {
+        const pair = resolveWatchedPair(rawPair, network)
+        if (!pair) {
+          socket.send(JSON.stringify({
+            type: 'error',
+            status: 400,
+            code: 'unknown_pair',
+            message: `Unknown pair "${rawPair}" for network ${network}`,
+          }))
+          socket.close()
+          return
+        }
+        if (!resolvedPairs.includes(pair)) resolvedPairs.push(pair)
+      }
+      selectedPairs = resolvedPairs
+    }
+
     app.log.info({ network }, '[ws] Connection authorized')
     socket.send(JSON.stringify({ type: 'status', message: 'Streaming active', network }))
 
     // Register with fan-out manager for backpressure-aware broadcasting
     const clientId = uuid()
-    const unsubscribe = fanOutManager.register('*', {
+    const unsubscribe = fanOutManager.register(selectedPairs, {
       id: clientId,
       send: (data: string, cb?: (err?: Error | null) => void) => {
         if (socket.readyState !== 1) { // OPEN
@@ -132,6 +219,81 @@ export async function registerWebSocket(app: FastifyInstance) {
 
     socket.on('pong', () => {
       missedPings = 0
+    })
+
+    socket.on('message', (raw: unknown) => {
+      const text = typeof raw === 'string'
+        ? raw
+        : Buffer.isBuffer(raw)
+          ? raw.toString('utf8')
+          : Array.isArray(raw)
+            ? Buffer.concat(raw).toString('utf8')
+            : String(raw)
+
+      if (Buffer.byteLength(text, 'utf8') > MAX_MESSAGE_BYTES) {
+        sendError('message_too_large', `Message exceeds the ${MAX_MESSAGE_BYTES}-byte limit`)
+        return
+      }
+
+      let parsed: any
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        sendError('invalid_json', 'Message must be valid JSON')
+        return
+      }
+
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        sendError('invalid_message', 'Message must be a JSON object')
+        return
+      }
+
+      const type = parsed.type
+      if (type !== 'subscribe' && type !== 'unsubscribe') {
+        sendError('invalid_message', 'Expected {"type":"subscribe"|"unsubscribe","pairs":[...]}')
+        return
+      }
+
+      const rawPairs = parsed.pairs
+      if (
+        !Array.isArray(rawPairs) ||
+        rawPairs.length === 0 ||
+        rawPairs.some((p: unknown) => typeof p !== 'string' || p.trim().length === 0)
+      ) {
+        sendError('invalid_parameter', 'pairs must be a non-empty array of pair strings')
+        return
+      }
+
+      if (rawPairs.length > MAX_PAIRS_PER_CONNECTION) {
+        sendError('too_many_pairs', `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`)
+        return
+      }
+
+      const resolvedPairs: string[] = []
+      for (const rawPair of rawPairs as string[]) {
+        const pair = resolveWatchedPair(rawPair, network)
+        if (!pair) {
+          sendError('unknown_pair', `Unknown pair "${rawPair}" for network ${network}`)
+          return
+        }
+        if (!resolvedPairs.includes(pair)) resolvedPairs.push(pair)
+      }
+
+      if (type === 'subscribe') {
+        const current = fanOutManager.getClientPairs(clientId).filter(p => p !== '*')
+        const next = new Set([...current, ...resolvedPairs])
+        if (next.size > MAX_PAIRS_PER_CONNECTION) {
+          sendError('too_many_pairs', `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`)
+          return
+        }
+        for (const pair of resolvedPairs) fanOutManager.subscribe(clientId, pair)
+      } else {
+        for (const pair of resolvedPairs) fanOutManager.unsubscribe(clientId, pair)
+      }
+
+      if (socket.readyState === 1) {
+        socket.send(JSON.stringify({ type: 'subscribed', pairs: fanOutManager.getClientPairs(clientId) }))
+      }
     })
 
     socket.on('close', () => {

@@ -1,4 +1,5 @@
 import { Queue, Worker } from 'bullmq'
+import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 // Partition DDL waits on table locks; longRunningDb keeps the pool-wide
 // statement_timeout from cancelling it (see src/db.ts).
 import { longRunningDb } from '../db'
@@ -45,12 +46,11 @@ function redisConnection() {
 }
 
 export function createPricePointsPartitionQueue() {
-  // One attempt, pinned: BullMQ's default is already 1, but a failed hourly
-  // run must be stored as failed, not retried forever — the next repeat
-  // fires on schedule. See src/jobs/jobMetrics.ts.
+  // DEFAULT_JOB_OPTIONS: one pinned attempt, and finished jobs
+  // trimmed to a bounded recent count (#695). See ./jobOptions.ts.
   return new Queue(QUEUE_NAME, {
     connection: redisConnection(),
-    defaultJobOptions: { attempts: 1 },
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
   })
 }
 

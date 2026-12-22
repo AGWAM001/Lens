@@ -6,6 +6,7 @@ import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
+import { ammVenueDescription } from './descriptions'
 import { fetchHorizonJson, HorizonRateLimitError } from './horizon'
 import {
   getLastPrice,
@@ -16,6 +17,12 @@ import {
 import { fetchWithTimeout } from '../../fetch'
 import { fetchOk, fetchFailed, type FetchResult } from '../fetchResult'
 import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
+import {
+  horizonAssetLabel,
+  horizonReserveAsset,
+  horizonTradeBaseAsset,
+  isHorizonBaseAssetA,
+} from '../../utils/horizonAsset'
 
 const log = createLogger('ingester:amm')
 
@@ -107,8 +114,20 @@ export async function snapshotPool(
     const r0 = pool.reserves[0]
     const r1 = pool.reserves[1]
 
-    const code0 = r0.asset === 'native' ? 'XLM' : r0.asset.split(':')[0]
-    const isForward = code0 === pair.assetA.code
+    // Which reserve is assetA is decided by its full identity (type, code
+    // and issuer), never by its code alone (#656): the two sides of a pair
+    // can share a code under different issuers. A first reserve matching
+    // neither side means this pool is not the pair it was handed to us as,
+    // so it is skipped and logged rather than priced by guesswork.
+    const reserveAsset = horizonReserveAsset(r0)
+    const isForward = isHorizonBaseAssetA(reserveAsset, pair)
+    if (isForward === null) {
+      log.warn(
+        { pair: pair.pairKey, pool: pool.id, reserveAsset: horizonAssetLabel(reserveAsset) },
+        'skipping AMM pool snapshot whose first reserve matches neither side of the pair'
+      )
+      return
+    }
 
     const reserveA = parseFloat(isForward ? r0.amount : r1.amount)
     const reserveB = parseFloat(isForward ? r1.amount : r0.amount)
@@ -226,9 +245,21 @@ export async function ingestPoolTrades(
       return
     }
 
-    const points: VenuePricePoint[] = records.map((t: any, i: number) => {
-      const baseCode = t.base_asset_type === 'native' ? 'XLM' : t.base_asset_code
-      const isForward = baseCode === pair.assetA.code
+    const points: VenuePricePoint[] = []
+    records.forEach((t: any, i: number) => {
+      // Direction is decided by the base asset's full identity (type, code
+      // and issuer), never by its code alone (#656). A base asset matching
+      // neither side is skipped and logged; the cursor below still advances
+      // past the page, so one unusable record cannot wedge the pool.
+      const baseAsset = horizonTradeBaseAsset(t)
+      const isForward = isHorizonBaseAssetA(baseAsset, pair)
+      if (isForward === null) {
+        log.warn(
+          { pair: pair.pairKey, pool: pool.id, eventId: t.id, baseAsset: horizonAssetLabel(baseAsset) },
+          'skipping AMM pool trade whose base asset matches neither side of the pair'
+        )
+        return
+      }
       const price = isForward
         ? parseFloat(t.counter_amount) / parseFloat(t.base_amount)
         : parseFloat(t.base_amount) / parseFloat(t.counter_amount)
@@ -236,21 +267,24 @@ export async function ingestPoolTrades(
       const now = new Date()
       const sourceTime = new Date(t.ledger_close_time)
 
-      return {
+      points.push({
         assetA: pair.assetA.code,
         assetB: pair.assetB.code,
         pairKey: pair.pairKey,
         source: 'AMM',
         poolId: pool.id,
         price,
-        baseVolume: parseFloat(t.base_amount),
-        counterVolume: parseFloat(t.counter_amount),
+        // Volumes are stated in pair terms: baseVolume is the assetA amount
+        // (the VWAP weight for a price quoted as assetB per assetA),
+        // whichever side Horizon happened to call the base.
+        baseVolume: parseFloat(isForward ? t.base_amount : t.counter_amount),
+        counterVolume: parseFloat(isForward ? t.counter_amount : t.base_amount),
         ledger: ledgers[i],
         observedAt: now,
         sourceTime,
         timestamp: now,
         eventId: t.id,
-      }
+      })
     })
 
     // Cycle-deadline checkpoint (#351), ahead of the write SEQUENCE: the page
@@ -338,18 +372,16 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
 }
 
 export const ammAdapter: VenueAdapter<any, any> = {
-  name: 'AMM',
-  kind: 'amm',
-  source: 'AMM',
+  name: ammVenueDescription.name,
+  kind: ammVenueDescription.kind,
+  source: ammVenueDescription.source,
   onChain: true,
   sourceTimeCapability: { status: 'provided', semantic: 'ledger_close' },
   classification: 'primary',
   type: 'Liquidity Pool',
   description: 'Stellar native AMM liquidity pools (Horizon)',
 
-  isEnabled(_network: NetworkName): boolean {
-    return true
-  },
+  isEnabled: ammVenueDescription.isEnabled,
 
   getPollIntervalMs(_network: NetworkName): number {
     return config.indexer.pollIntervalMs

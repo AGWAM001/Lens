@@ -90,7 +90,7 @@ export async function registerSpreadsRoutes(app: FastifyInstance) {
 
 /** A caller-facing validation failure: REST answers it with a 400, GraphQL with INVALID_INPUT. */
 export class SpreadsInputError extends Error {
-  constructor(readonly field: 'window' | 'network', message: string) {
+  constructor(readonly field: 'asset' | 'window' | 'network', message: string) {
     super(message)
     this.name = 'SpreadsInputError'
   }
@@ -113,8 +113,8 @@ export interface SpreadsResult {
  *
  * `requestNetwork` is the network the request-level selector already resolved
  * (`req.network` on REST, from `?network=` or `x-network`); when given it wins
- * over `networkParam`. Throws {@link SpreadsInputError} for a bad `window` or
- * `network`; any other error is an internal failure.
+ * over `networkParam`. Throws {@link SpreadsInputError} for a bad `asset`,
+ * `window` or `network`; any other error is an internal failure.
  */
 export async function computeSpreads(
   asset: string,
@@ -122,6 +122,23 @@ export async function computeSpreads(
   networkParam: string | undefined,
   requestNetwork?: NetworkName,
 ): Promise<SpreadsResult> {
+  // Stored asset codes are uppercase (`XLM`, `USDC`), so normalise once here —
+  // the one place REST and GraphQL share — rather than letting `xlm` or
+  // `native` silently match no rows and answer an empty 200 (#767). This route
+  // aggregates by bare code across every issuer, so a `CODE:ISSUER` asset is
+  // refused by name instead of also matching nothing.
+  const trimmedAsset = asset.trim()
+  if (!trimmedAsset) {
+    throw new SpreadsInputError('asset', 'Asset parameter is required')
+  }
+  if (trimmedAsset.includes(':')) {
+    throw new SpreadsInputError(
+      'asset',
+      'asset must be a bare asset code (e.g. XLM or USDC), not CODE:ISSUER — this route takes a bare code',
+    )
+  }
+  const normalisedAsset = trimmedAsset.toUpperCase() === 'NATIVE' ? 'XLM' : trimmedAsset.toUpperCase()
+
   const window = windowParam ?? '5m'
 
   if (!(window in WINDOW_MINUTES)) {
@@ -153,7 +170,7 @@ export async function computeSpreads(
         AND network = $2
         AND COALESCE(observed_at, timestamp) >= $3
       GROUP BY source, pair_key`,
-    [asset, network, startTime],
+    [normalisedAsset, network, startTime],
   )
 
   const venues: VenueSpread[] = []
@@ -188,7 +205,7 @@ export async function computeSpreads(
   venues.sort((a, b) => a.spreadBps - b.spreadBps)
 
   return {
-    asset,
+    asset: normalisedAsset,
     network,
     window,
     startTime: startTime.toISOString(),
