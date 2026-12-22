@@ -9,9 +9,10 @@ import { aggregateBookLevels, generateAmmBookLevels, type AmmBookPool, type RawB
 import { bookResponseSchema } from '../api/schemas'
 
 import { apiError } from '../errors'
+import { queryNumber } from '../validation'
 const BookQuerySchema = z.object({
-  depth: z.coerce.number().min(0).max(0.5).default(0.1),
-  step: z.coerce.number().min(0.001).max(0.1).default(0.01),
+  depth: queryNumber('depth').pipe(z.number().min(0).max(0.5)).default(0.1),
+  step: queryNumber('step').pipe(z.number().min(0.001).max(0.1)).default(0.01),
   network: z.enum(['testnet', 'mainnet']).optional(),
 })
 

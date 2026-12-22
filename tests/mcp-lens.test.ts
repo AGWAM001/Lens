@@ -444,6 +444,20 @@ describe('lens tool errors', () => {
     expect(payload.reason).toMatch(/volume must be a valid number/)
   })
 
+  it('rejects an empty filter instead of reading it as zero, but accepts a JSON number zero', async () => {
+    const server = buildServer()
+    for (const value of ['', '  ']) {
+      const response = await server.callTool('lens_screen_pairs', { price_max: value })
+      expect(response.isError, `price_max=${JSON.stringify(value)}`).toBe(true)
+      const payload = JSON.parse(response.content[0].text)
+      expect(payload.code).toBe('ERR_BAD_REQUEST')
+      expect(payload.reason).toMatch(/price_max must be a valid number/)
+    }
+
+    const zero = await callToolJson(server, 'lens_screen_pairs', { price_min: 0 })
+    expect(zero.data).toEqual([])
+  })
+
   it('maps a database failure to ERR_SERVICE_UNREACHABLE without leaking it', async () => {
     mockGetActivePairs.mockReturnValue(makePairs(1))
     mockQuery.mockRejectedValue(new Error('connection refused postgres://user:secret@host'))

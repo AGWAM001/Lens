@@ -124,6 +124,34 @@ describe('aggregated order book', () => {
     })
   })
 
+  it('rejects an empty or whitespace-only depth or step instead of reading it as zero', async () => {
+    for (const param of ['depth', 'step']) {
+      for (const value of ['', '%20%20']) {
+        const response = await app.inject({
+          method: 'GET',
+          url: `/book/XLM/USDC:${ISSUER}?${param}=${value}`,
+        })
+        expect(response.statusCode, `${param}=${value}`).toBe(400)
+        expect(response.json(), `${param}=${value}`).toMatchObject({
+          code: 'invalid_parameter',
+          error: expect.stringMatching(new RegExp(param)),
+        })
+      }
+    }
+    expect(mockOrderbook).not.toHaveBeenCalled()
+    expect(pgPool.query).not.toHaveBeenCalled()
+  })
+
+  it('still accepts a real zero depth', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: `/book/XLM/USDC:${ISSUER}?depth=0`,
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json().depth).toBe(0)
+  })
+
   it('rejects a malformed issuer or invalid asset code with 400 invalid_parameter', async () => {
     const badIssuer = await app.inject({ method: 'GET', url: '/book/USDC:notanissuer/XLM' })
     expect(badIssuer.statusCode).toBe(400)
