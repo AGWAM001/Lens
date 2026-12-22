@@ -54,14 +54,15 @@ export function estimatedLpReturns(r: LpReturnInputs): LpReturnEstimates {
 
   const reserveB = r.reserve_b == null ? NaN : Number(r.reserve_b)
   const poolValueB = Number.isFinite(reserveB) ? 2 * reserveB : 0
-  const feeBp = r.fee_bp == null ? null : Number(r.fee_bp)
+  const rawFee = r.fee_bp == null || String(r.fee_bp).trim() === '' ? NaN : Number(r.fee_bp)
+  // A fee outside 0 to 10,000 basis points cannot be real, so it is unknown too.
+  const feeBp = Number.isFinite(rawFee) && rawFee >= 0 && rawFee <= 10_000 ? rawFee : null
   const volumeB = r.window_counter_volume == null ? null : Number(r.window_counter_volume)
   const feeReturn24hPct =
     feeBp !== null &&
     poolValueB > 0 &&
     volumeB !== null &&
-    Number.isFinite(volumeB) &&
-    Number.isFinite(feeBp)
+    Number.isFinite(volumeB)
       ? ((volumeB * feeBp) / 10_000 / poolValueB) * 100
       : null
 
