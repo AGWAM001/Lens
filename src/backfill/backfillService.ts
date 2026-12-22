@@ -1,4 +1,3 @@
-import { Asset } from '@stellar/stellar-sdk'
 import { activeNetwork, getNetworkConfig, type NetworkName } from '../config'
 import { getHorizonServer } from '../network/clients'
 import { upsertPricePoints } from '../db'
@@ -14,13 +13,14 @@ import {
 } from './gaps'
 import type { BackfillResult } from './types'
 import { createLogger } from '../logger'
+import {
+  horizonAssetLabel,
+  horizonTradeBaseAsset,
+  isHorizonBaseAssetA,
+  toStellarAsset,
+} from '../utils/horizonAsset'
 
 const log = createLogger('backfill')
-
-function toAsset(asset: { code: string; issuer: string | null }): Asset {
-  if (!asset.issuer || asset.code === 'XLM') return Asset.native()
-  return new Asset(asset.code, asset.issuer)
-}
 
 function resolvePair(pairStr: string, network: NetworkName): WatchedPair {
   const active = getNetworkConfig(network).pairs.find(
@@ -153,8 +153,8 @@ async function backfillSdexTrades(
   end: Date,
   network: NetworkName
 ): Promise<number> {
-  const assetA = toAsset(pair.assetA)
-  const assetB = toAsset(pair.assetB)
+  const assetA = toStellarAsset(pair.assetA)
+  const assetB = toStellarAsset(pair.assetB)
   const horizon = getHorizonServer(network)
 
   let totalIngested = 0
@@ -263,34 +263,51 @@ async function backfillAmmTrades(
           )
 
           if (ledgers !== null) {
-            const points: VenuePricePoint[] = inRange.map((t: any, i: number) => {
-              const baseCode = t.base_asset_type === 'native' ? 'XLM' : t.base_asset_code
-              const isForward = baseCode === pair.assetA.code
+            const points: VenuePricePoint[] = []
+            inRange.forEach((t: any, i: number) => {
+              // Direction is decided by the base asset's full identity
+              // (type, code and issuer), never by its code alone (#656) —
+              // the same rule the live AMM ingester applies, so a backfill
+              // cannot rewrite history with the inverted price. A base
+              // asset matching neither side is skipped and logged.
+              const baseAsset = horizonTradeBaseAsset(t)
+              const isForward = isHorizonBaseAssetA(baseAsset, pair)
+              if (isForward === null) {
+                log.warn(
+                  { pair: pair.pairKey, pool: pool.id, eventId: t.id, baseAsset: horizonAssetLabel(baseAsset) },
+                  'skipping backfilled AMM pool trade whose base asset matches neither side of the pair'
+                )
+                return
+              }
               const price = isForward
                 ? parseFloat(t.counter_amount) / parseFloat(t.base_amount)
                 : parseFloat(t.base_amount) / parseFloat(t.counter_amount)
 
               const sourceTime = new Date(t.ledger_close_time)
 
-              return {
+              points.push({
                 assetA: pair.assetA.code,
                 assetB: pair.assetB.code,
                 pairKey: pair.pairKey,
                 source: 'AMM',
                 poolId: pool.id,
                 price,
-                baseVolume: parseFloat(t.base_amount),
-                counterVolume: parseFloat(t.counter_amount),
+                // Volumes are stated in pair terms: baseVolume is the
+                // assetA amount, whichever side Horizon called the base.
+                baseVolume: parseFloat(isForward ? t.base_amount : t.counter_amount),
+                counterVolume: parseFloat(isForward ? t.counter_amount : t.base_amount),
                 ledger: ledgers[i],
                 observedAt: sourceTime,
                 sourceTime,
                 timestamp: sourceTime,
                 eventId: t.id,
-              }
+              })
             })
 
-            const { inserted } = await upsertPricePoints(points, network)
-            totalIngested += inserted.length
+            if (points.length > 0) {
+              const { inserted } = await upsertPricePoints(points, network)
+              totalIngested += inserted.length
+            }
           }
         }
 

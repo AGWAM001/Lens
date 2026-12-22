@@ -1,4 +1,3 @@
-import { Asset } from '@stellar/stellar-sdk'
 import { trades_ingested_total, last_trade_timestamp, markIngestSuccess } from '../../metrics'
 import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../../config'
 import { fetchOk, fetchFailed, type FetchResult } from '../fetchResult'
@@ -10,6 +9,12 @@ import { resolvePageLedgers } from '../toid'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
+import {
+  horizonAssetLabel,
+  horizonTradeBaseAsset,
+  isHorizonBaseAssetA,
+  toStellarAsset,
+} from '../../utils/horizonAsset'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import {
   getLastPrice,
@@ -29,11 +34,6 @@ export function _resetLastPrice(): void {
 
 export function _getLastPrice(network: NetworkName, pairKey: string): number | undefined {
   return getLastPrice('SDEX', network, pairKey)
-}
-
-function toAsset(asset: { code: string; issuer: string | null }): Asset {
-  if (!asset.issuer || asset.code === 'XLM') return Asset.native()
-  return new Asset(asset.code, asset.issuer)
 }
 
 export interface SdexRawTrades {
@@ -74,8 +74,8 @@ export async function fetchSdexTrades(
       return fetchFailed(new Error('cycle aborted before the Horizon trades request was sent'))
     }
 
-    const assetA = toAsset(pair.assetA)
-    const assetB = toAsset(pair.assetB)
+    const assetA = toStellarAsset(pair.assetA)
+    const assetB = toStellarAsset(pair.assetB)
 
     const trades = await getHorizonServer(network)
       .trades()
@@ -130,9 +130,21 @@ export function deriveSdexPricePoints(
     return null
   }
 
-  const points: VenuePricePoint[] = records.map((t: any, i: number) => {
-    const baseCode = t.base_asset_type === 'native' ? 'XLM' : t.base_asset_code
-    const isForward = baseCode === pair.assetA.code
+  const points: VenuePricePoint[] = []
+  records.forEach((t: any, i: number) => {
+    // Direction is decided by the base asset's full identity (type, code and
+    // issuer), never by its code alone (#656): the two sides of a pair can
+    // share a code under different issuers. A base asset matching neither
+    // side is skipped and logged — guessing would store an inverted price.
+    const baseAsset = horizonTradeBaseAsset(t)
+    const isForward = isHorizonBaseAssetA(baseAsset, pair)
+    if (isForward === null) {
+      log.warn(
+        { pair: pair.pairKey, eventId: t.id, baseAsset: horizonAssetLabel(baseAsset) },
+        'skipping SDEX trade whose base asset matches neither side of the pair'
+      )
+      return
+    }
 
     const price = isForward
       ? parseFloat(t.price.n) / parseFloat(t.price.d)
@@ -141,20 +153,23 @@ export function deriveSdexPricePoints(
     const sourceTime = new Date(t.ledger_close_time)
     const observedAt = options.observedAtSource === 'ledger_close' ? sourceTime : new Date()
 
-    return {
+    points.push({
       assetA: pair.assetA.code,
       assetB: pair.assetB.code,
       pairKey: pair.pairKey,
       source: 'SDEX',
       price,
-      baseVolume: parseFloat(t.base_amount),
-      counterVolume: parseFloat(t.counter_amount),
+      // Volumes are stated in pair terms: baseVolume is the assetA amount
+      // (the VWAP weight for a price quoted as assetB per assetA), whichever
+      // side Horizon happened to call the base.
+      baseVolume: parseFloat(isForward ? t.base_amount : t.counter_amount),
+      counterVolume: parseFloat(isForward ? t.counter_amount : t.base_amount),
       ledger: ledgers[i],
       observedAt,
       sourceTime,
       timestamp: observedAt,
       eventId: t.id,
-    }
+    })
   })
 
   const lastRecord = records[records.length - 1]
@@ -171,7 +186,6 @@ export async function writeSdexPricePoints(
   network: NetworkName = activeNetwork
 ): Promise<void> {
   const { points, finalLedger, lastPagingToken } = derived
-  if (points.length === 0) return
 
   const stateId = `sdex:${network}:${pair.pairKey}`
   const { inserted } = await upsertPricePoints(points, network)
@@ -233,7 +247,10 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
   if (!raw) return
 
   const derived = deriveSdexPricePoints(raw, pair)
-  if (!derived || derived.points.length === 0) return
+  if (!derived) return
+  // A page whose records were all skipped (#656) still goes through the
+  // write below, so the cursor advances past it instead of re-reading the
+  // same unusable page on every cycle.
 
   // Cycle-deadline checkpoint (#351), placed before the write SEQUENCE as a
   // whole: `writeSdexPricePoints` commits the page upsert and the cursor
