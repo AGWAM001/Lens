@@ -108,7 +108,7 @@ export async function deliverJsonWithRetries(
 
   if (attempt < 3) {
     await new Promise(resolve => setTimeout(resolve, retryDelayMs(attempt)))
-    return deliverJsonWithRetries(url, body, secret, attempt + 1, firstAttemptAt)
+    return deliverJsonWithRetries(url, body, secret, attempt + 1, firstAttemptAt, stableDeliveryId)
   }
 
   await recordPermanentFailure({ url, payload, attempt, status: res.status, category: 'http_5xx', firstAttemptAt })
