@@ -7,6 +7,7 @@ import {
   deliverJsonWithRetries,
   type ThresholdDirection,
 } from '../../src/alerts'
+import type { NetworkName } from '../../src/config'
 
 const HELP_TEXT = `Usage: npm run alert:bot [-- --once]
 
@@ -92,7 +93,7 @@ export function matchesPair(config: AlertBotConfig, msg: Pick<PriceUpdateMessage
 }
 
 async function fireAlert(config: AlertBotConfig, currentPrice: number, timestamp: string, network: string): Promise<void> {
-  const payload = buildThresholdAlertPayload(config, config.assetA, config.assetB, currentPrice, timestamp, network as any)
+  const payload = buildThresholdAlertPayload(config, config.assetA, config.assetB, currentPrice, timestamp, network as NetworkName)
 
   console.log(
     `[alert-bot] ALERT ${payload.assetA}/${payload.assetB} is ${config.direction} ${config.threshold} ` +
