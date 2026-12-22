@@ -64,7 +64,8 @@ async function buildApp(opts: {
 /**
  * A rate limiter configured the way src/app.ts configures it, but with a limit
  * low enough that a handful of requests exhausts it. `probePaths` stands in for
- * the app's own allow-list.
+ * the app's own allow-list, matched against the routed path — not `req.url`,
+ * which carries the query string and missed `/status?network=...` (#662).
  */
 function limiter(max: number, probePaths: string[]) {
   return async (app: FastifyInstance) => {
@@ -72,7 +73,8 @@ function limiter(max: number, probePaths: string[]) {
       max,
       timeWindow: '1 minute',
       keyGenerator: req => req.ip,
-      allowList: req => probePaths.includes(req.url),
+      allowList: req =>
+        probePaths.includes(req.routeOptions?.url ?? req.url.split('?')[0]),
     })
   }
 }
@@ -323,6 +325,14 @@ describe('operational wiring', () => {
     for (let i = 0; i < 30; i++) {
       statuses.push((await app.inject({ method: 'GET', url: '/live' })).statusCode)
       statuses.push((await app.inject({ method: 'GET', url: '/ready' })).statusCode)
+      // With a query string too (#662): a network-aware poller sends
+      // `?network=...`, and that form must not fall out of the allow-list.
+      statuses.push(
+        (await app.inject({ method: 'GET', url: '/live?network=testnet' })).statusCode
+      )
+      statuses.push(
+        (await app.inject({ method: 'GET', url: '/ready?network=testnet' })).statusCode
+      )
     }
 
     expect(statuses.every(s => s !== 429)).toBe(true)
@@ -393,6 +403,11 @@ describe('/status is unchanged', () => {
     const statuses = []
     for (let i = 0; i < 10; i++) {
       statuses.push((await app.inject({ method: 'GET', url: '/status' })).statusCode)
+      // The reported form (#662): `/status?network=mainnet` was rate limited
+      // because the allow-list compared the raw URL, query string included.
+      statuses.push(
+        (await app.inject({ method: 'GET', url: '/status?network=mainnet' })).statusCode
+      )
     }
 
     expect(statuses.every(s => s !== 429)).toBe(true)

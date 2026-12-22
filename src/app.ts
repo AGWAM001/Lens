@@ -176,7 +176,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     keyGenerator: (req) => req.apiKey?.id ?? req.ip,
     // PROBE_PATHS, not just /status: /live and /ready are polled by the
     // platform on a fixed interval and must never be rate limited.
-    allowList: (req) => PROBE_PATHS.has(req.url),
+    // Match the routed path, not req.url (#662): the raw URL carries the
+    // query string (`/status?network=mainnet`), so comparing it verbatim
+    // missed exactly the form a network-aware poller sends and 429'd it.
+    // routeOptions.url is the bare registered path for both the bare and
+    // `/v1/...` forms (rewriteUrl strips the prefix before routing); the
+    // query-stripping fallback mirrors globalRateLimit for unmatched routes.
+    allowList: (req) => PROBE_PATHS.has(req.routeOptions?.url ?? req.url.split('?')[0]),
     errorResponseBuilder: (req, context) => {
       rate_limit_rejections_total.inc({ scope: req.apiKey ? 'key' : 'ip' })
       const seconds = typeof context.after === 'number' ? context.after : (Math.ceil(context.ttl / 1000) || 60)
