@@ -59,9 +59,10 @@ describe('parseLimit', () => {
     expect(parseLimit('200', 50, 200)).toEqual({ limit: 200 })
   })
 
-  it('rejects a non-integer limit with the screener error message', () => {
-    expect(parseLimit('abc', 20, 100)).toEqual({ error: 'limit must be a valid integer' })
-    expect(parseLimit('', 20, 100)).toEqual({ error: 'limit must be a valid integer' })
+  it('rejects values that are not plain whole-number strings', () => {
+    for (const raw of ['abc', '', '10abc', '2.9', '1e3', '7 pages', ' 10', '10 ']) {
+      expect(parseLimit(raw, 20, 100)).toEqual({ error: 'limit must be a valid integer' })
+    }
   })
 })
 
@@ -178,8 +179,9 @@ describe('GET /pools cursor pagination', () => {
     const app = await buildPoolsApp()
     const badCursor = await app.inject({ method: 'GET', url: '/pools?cursor=@@@' })
     expect(badCursor.statusCode).toBe(400)
-    const badLimit = await app.inject({ method: 'GET', url: '/pools?limit=abc' })
+    const badLimit = await app.inject({ method: 'GET', url: '/pools?limit=10abc' })
     expect(badLimit.statusCode).toBe(400)
+    expect(badLimit.json().code).toBe('invalid_parameter')
     await app.close()
   })
 
