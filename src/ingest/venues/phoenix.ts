@@ -50,7 +50,7 @@ import {
   startVenueAdapter,
 } from './runner'
 import { createLogger } from '../../logger'
-import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
+import { recordSourceFailure, clearSourceFailure, getFailedSources } from '../sourceFailures'
 import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:phoenix')
@@ -523,7 +523,12 @@ export async function ingestPhoenixPair(
 
     if (matching.length === 0) {
       log.debug(`no pool quotes ${pair.pairKey} on ${network} — skipping`)
-      if (pools.length > 0) clearSourceFailure(PHOENIX_SOURCE, network, pair.pairKey)
+      if (pools.length > 0) {
+        clearSourceFailure(PHOENIX_SOURCE, network, pair.pairKey)
+        // The factory's list was read and has no pool for this pair: an answer. It must not
+        // hide that the pools of another pair cannot be read.
+        if (!getFailedSources(network).includes(PHOENIX_SOURCE)) recordVenueReadSuccess(PHOENIX_SOURCE, network)
+      }
       return
     }
 

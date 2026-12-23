@@ -607,6 +607,8 @@ export async function ingestPair(
 
   if (!tokenA || !tokenB) {
     log.debug({ pair: pair.pairKey }, 'no Soroswap token found; skipping')
+    // The token list was read and does not hold this pair: an answer, not a failure (#219).
+    recordVenueReadSuccess(SOROSWAP_SOURCE, network)
     return
   }
 
