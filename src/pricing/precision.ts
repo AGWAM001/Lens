@@ -27,8 +27,10 @@
  * A caller that genuinely needs the exact decimal has to receive a string.
  * `src/utils/decimals.ts` already does that for the REST routes, negotiated
  * per request with `X-Decimal-Format`, `Accept` or `?decimals=`. These helpers
- * exist for GraphQL, whose schema declares these fields as `Float` and so
- * cannot carry one.
+ * are for the places that answer with a JSON number: GraphQL, whose schema
+ * declares these fields as `Float` and so cannot carry a string, and the REST
+ * code that serializes candles, movers and the price history
+ * (`src/routes/candles.ts`, `src/routes/movers.ts`, `src/api/history.ts`).
  */
 
 export const PRICE_DECIMAL_PLACES = 18
@@ -40,9 +42,14 @@ export const VOLUME_DECIMAL_PLACES = 7
  * Lossy by construction — see the module comment. Returns `null` for `null`,
  * `undefined` or a value that does not parse, so a missing price is never
  * reported as 0.
+ *
+ * Text that is empty or has only spaces is a missing price too. It needs its
+ * own check, because `Number('')` and `Number('  ')` are 0 in JavaScript, and
+ * a price of 0 looks like a real price.
  */
 export function formatPrice(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined) return null
+  if (typeof value === 'string' && value.trim() === '') return null
   const num = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(num)) return null
   return Number(num.toFixed(PRICE_DECIMAL_PLACES))
