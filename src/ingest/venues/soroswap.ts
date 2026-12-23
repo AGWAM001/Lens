@@ -685,7 +685,9 @@ export const soroswapAdapter: VenueAdapter<PoolEntry, [bigint, bigint]> = {
 
   derive(raw: [bigint, bigint], target: PoolEntry, pair: WatchedPair, _network: NetworkName): VenuePricePoint[] {
     const [reserve0, reserve1] = raw
-    const token0Address = getCachedPoolToken0(target.poolAddress) ?? target.tokenA.address
+    // Without token_0 the order of the reserves is unknown, and a guess can invert the price (#632).
+    const token0Address = getCachedPoolToken0(target.poolAddress)
+    if (!token0Address) return []
 
     let reserveA: bigint
     let reserveB: bigint

@@ -26,7 +26,7 @@ vi.mock('../db', () => ({
 
 import { sdexAdapter, deriveSdexPricePoints } from '../ingest/venues/sdex'
 import { ammAdapter, snapshotPool } from '../ingest/venues/amm'
-import { soroswapAdapter } from '../ingest/venues/soroswap'
+import { setCachedPoolToken0, soroswapAdapter } from '../ingest/venues/soroswap'
 import { aquariusAdapter, deriveAquariusPricePoints } from '../ingest/venues/aquarius'
 import { startVenueAdapter } from '../ingest/venues/runner'
 import type { VenueAdapter } from '../ingest/venues/types'
@@ -45,6 +45,7 @@ describe('Observation and Source Time Separation (#240)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockUpsertPricePoints.mockResolvedValue(1)
+    setCachedPoolToken0('CBXYZ123', 'CA1')
   })
 
   describe('1. Adapter Capability Declarations', () => {

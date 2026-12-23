@@ -443,7 +443,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
       mockPair as any,
       fetchForward,
       'mainnet',
-      undefined,
+      fetchTokenDecimals,
       undefined,
       fetchToken0Forward
     )
@@ -467,7 +467,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
       mockPair as any,
       fetchReverse,
       'mainnet',
-      undefined,
+      fetchTokenDecimals,
       undefined,
       fetchToken0Reverse
     )
@@ -491,7 +491,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
     // Forward: token_0 = assetA
     setCachedPoolToken0(poolForward.poolAddress, xlmToken.address)
     const fetchForward = vi.fn().mockResolvedValue([rawReserveA, rawReserveB])
-    await ingestPool(poolForward, mockPair as any, fetchForward, 'mainnet')
+    await ingestPool(poolForward, mockPair as any, fetchForward, 'mainnet', fetchTokenDecimals)
 
     expect(upsertPricePoints).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -505,7 +505,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
     // Reverse: token_0 = assetB
     setCachedPoolToken0(poolReverse.poolAddress, usdcToken.address)
     const fetchReverse = vi.fn().mockResolvedValue([rawReserveB, rawReserveA])
-    await ingestPool(poolReverse, mockPair as any, fetchReverse, 'mainnet')
+    await ingestPool(poolReverse, mockPair as any, fetchReverse, 'mainnet', fetchTokenDecimals)
 
     expect(upsertPricePoints).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -535,7 +535,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
     // Forward order: token_0 = tokenA (7 dec), token_1 = tokenB (6 dec)
     setCachedPoolToken0(entryDiffDecimalsForward.poolAddress, xlmToken.address)
     const fetchForward = vi.fn().mockResolvedValue([1_000_000_000n, 10_000_000n])
-    await ingestPool(entryDiffDecimalsForward, mockPair as any, fetchForward, 'mainnet')
+    await ingestPool(entryDiffDecimalsForward, mockPair as any, fetchForward, 'mainnet', fetchTokenDecimals)
 
     expect(upsertPricePoints).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -550,7 +550,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
     // Reverse order: token_0 = tokenB (6 dec), token_1 = tokenA (7 dec)
     setCachedPoolToken0(entryDiffDecimalsReverse.poolAddress, token6Decimals.address)
     const fetchReverse = vi.fn().mockResolvedValue([10_000_000n, 1_000_000_000n])
-    await ingestPool(entryDiffDecimalsReverse, mockPair as any, fetchReverse, 'mainnet')
+    await ingestPool(entryDiffDecimalsReverse, mockPair as any, fetchReverse, 'mainnet', fetchTokenDecimals)
 
     expect(upsertPricePoints).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -577,7 +577,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
       mockPair as any,
       fetchReserves,
       'mainnet',
-      undefined,
+      fetchTokenDecimals,
       undefined,
       fetchToken0
     )
@@ -602,7 +602,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
       mockPair as any,
       fetchReservesMock,
       'mainnet',
-      undefined,
+      fetchTokenDecimals,
       undefined,
       fetchToken0Mock
     )
@@ -615,7 +615,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
       mockPair as any,
       fetchReservesMock,
       'mainnet',
-      undefined,
+      fetchTokenDecimals,
       undefined,
       fetchToken0Mock
     )
@@ -664,5 +664,9 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
       'mainnet'
     )
     expect(unmatchedPoints).toHaveLength(0)
+
+    // token_0 not read yet: no price instead of a guessed order
+    _resetPoolToken0Cache()
+    expect(soroswapAdapter.derive([10_000_000n, 2_000_000n], target, mockPair as any, 'mainnet')).toHaveLength(0)
   })
 })

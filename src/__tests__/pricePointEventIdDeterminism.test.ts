@@ -34,7 +34,7 @@ vi.mock('../events', () => ({
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { snapshotPool } from '../ingest/venues/amm'
-import { soroswapAdapter } from '../ingest/venues/soroswap'
+import { setCachedPoolToken0, soroswapAdapter } from '../ingest/venues/soroswap'
 import { upsertPricePoints } from '../db'
 
 const mockPair = {
@@ -66,6 +66,7 @@ function lastWrittenEventId(): string {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  setCachedPoolToken0(soroswapTarget.poolAddress, soroswapTarget.tokenA.address)
 })
 
 describe('AMM snapshot event id is content-derived (#237)', () => {
