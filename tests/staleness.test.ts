@@ -352,6 +352,29 @@ describe('stale price flag and freshness metadata', () => {
     expect(body.confidence).toBe('low')
   })
 
+  it('reports stale=true when a pair has fresh snapshots but has never traded (#648)', async () => {
+    const freshSnapshotTime = new Date(Date.now() - 10 * 1000).toISOString()
+
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('AVG(spot_price::numeric)')) return { rows: [{ amm_price: '0.1' }] }
+      if (sql.includes('as last_trade')) {
+        return { rows: [{ last_trade: null, last_observation: freshSnapshotTime, input_count: '15' }] }
+      }
+      return { rows: [] }
+    })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/price/XLM/USDC' })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.lastTradeAgeSeconds).toBeNull()
+    expect(body.lastObservationAgeSeconds).toBeLessThan(300)
+    expect(body.newestInputObservedAt).toBe(freshSnapshotTime)
+    expect(body.confidence).toBe('unknown')
+    expect(body.stale).toBe(true)
+  })
+
   it('trade stored late reports its age from its own native time (source_time) (#648)', async () => {
     // Verifies that getAggregatedPrice uses source_time over observed_at
     const { getAggregatedPrice } = await import('../src/aggregator/vwap')
@@ -371,8 +394,7 @@ describe('stale price flag and freshness metadata', () => {
 
     expect(agg).toHaveProperty('lastObservationAgeSeconds')
     expect(capturedQuery).toContain('MAX(COALESCE(source_time, observed_at, timestamp))')
-    expect(capturedQuery).toContain("WHERE source IN ('SDEX', 'AMM')")
-    expect(capturedQuery).toContain('AND base_volume::numeric > 0')
+    expect(capturedQuery).toContain('WHERE base_volume::numeric > 0')
     expect(capturedQuery).toContain("AND (event_id IS NULL OR event_id NOT LIKE 'amm-snapshot-%')")
   })
 })

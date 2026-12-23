@@ -235,6 +235,7 @@ export const priceResponseSchema = {
     sources: { type: 'integer' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low', 'unknown'] },
     lastTradeAgeSeconds: { type: ['integer', 'null'] },
+    lastObservationAgeSeconds: { type: ['integer', 'null'] },
     newestInputObservedAt: { type: ['string', 'null'] },
     inputCount: { type: 'integer' },
     stalenessThresholdSeconds: { type: 'integer' },

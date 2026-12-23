@@ -447,20 +447,22 @@ export async function getAggregatedPrice(
            ) latest`,
           [pairKey, network]
         ),
-    // Last trade timestamp (from real trades with volume), newest observation of any kind, and input count in active window (1h) from healthy on-chain execution venues
+    // Last trade timestamp (from real trades with volume), newest observation of any kind, and input counts for the 1h and 24h windows from healthy on-chain execution venues
     healthyOnChainSources.length === 0
-      ? Promise.resolve({ rows: [{ last_trade: null, last_observation: null, input_count: '0' }] })
+      ? Promise.resolve({ rows: [{ last_trade: null, last_observation: null, input_count: '0', input_count_24h: '0' }] })
       : pgPool.query(
           `SELECT
              MAX(COALESCE(source_time, observed_at, timestamp)) FILTER (
-               WHERE source IN ('SDEX', 'AMM')
-                 AND base_volume::numeric > 0
+               WHERE base_volume::numeric > 0
                  AND (event_id IS NULL OR event_id NOT LIKE 'amm-snapshot-%')
              ) as last_trade,
              MAX(COALESCE(observed_at, timestamp)) as last_observation,
              COUNT(*) FILTER (
                WHERE COALESCE(observed_at, timestamp) > NOW() - INTERVAL '1 hour'
-             ) as input_count
+             ) as input_count,
+             COUNT(*) FILTER (
+               WHERE COALESCE(observed_at, timestamp) > NOW() - INTERVAL '24 hours'
+             ) as input_count_24h
            FROM price_points
            WHERE pair_key = $1 AND network = $2 AND source = ANY($3)`,
           [pairKey, network, healthyOnChainSources]
@@ -541,11 +543,17 @@ export async function getAggregatedPrice(
   const lastObservationAgeSeconds = lastObservation ? Math.floor((Date.now() - new Date(lastObservation).getTime()) / 1000) : null
   const sources = parseInt(sourcesResult.rows[0]?.sources ?? '0', 10)
 
-  const rawInputCount = lastTradeResult.rows[0]?.input_count
+  // Count the inputs of the window the price came from: 1h, or 24h when it fell back.
+  const usable = (r: VwapDetailedResult) => r.num > 0 && !r.stale
+  const inputRow = lastTradeResult.rows[0]
+  const rawInputCount = !usable(vwap1h) && usable(vwap24h)
+    ? inputRow?.input_count_24h ?? inputRow?.input_count
+    : inputRow?.input_count
   const inputCount = rawInputCount !== undefined
     ? parseInt(rawInputCount, 10)
     : (lastTrade ? Math.max(1, sources) : 0)
-  const newestInputObservedAt = lastTrade ? new Date(lastTrade).toISOString() : null
+  const newestInput = lastObservation ?? lastTrade
+  const newestInputObservedAt = newestInput ? new Date(newestInput).toISOString() : null
 
   const staleThreshold = options?.staleThresholdSeconds
     ?? (config as any).pricing?.staleThresholdSeconds
@@ -577,7 +585,9 @@ export async function getAggregatedPrice(
   }
 
   const isStaleByTime = lastTradeAgeSeconds !== null && lastTradeAgeSeconds >= staleThreshold
-  const stale = isStaleByTime || vwap1h.stale === true
+  // Observations without a single real trade have no trade age to judge: stale, not fresh (#648).
+  const onlySnapshots = lastTradeAgeSeconds === null && lastObservationAgeSeconds !== null
+  const stale = isStaleByTime || onlySnapshots || vwap1h.stale === true
 
   if (isString) {
     return {

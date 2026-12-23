@@ -1243,6 +1243,8 @@ export interface components {
             /** @enum {string} */
             confidence?: "high" | "medium" | "low" | "unknown";
             lastTradeAgeSeconds?: number | null;
+            /** @description Age of the newest observation of any kind, pool snapshots included. Only lastTradeAgeSeconds decides stale. */
+            lastObservationAgeSeconds?: number | null;
             /**
              * Format: date-time
              * @description Observation timestamp of the newest input data point used.
@@ -1252,7 +1254,7 @@ export interface components {
             inputCount?: number;
             /** @description Configured staleness threshold in seconds for this response. */
             stalenessThresholdSeconds?: number;
-            /** @description True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds. */
+            /** @description True if the last real trade is at least stalenessThresholdSeconds old, or if the pair has observations but no real trade. */
             stale?: boolean;
         };
         RouteHop: {
