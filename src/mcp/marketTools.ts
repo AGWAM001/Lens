@@ -13,8 +13,6 @@ import type {
 import type { NetworkName } from '../config.js'
 import type { VolumesResult } from '../routes/volumes.js'
 import type { SpreadsResult } from '../routes/spreads.js'
-import { VolumesInputError } from '../routes/volumes.js'
-import { SpreadsInputError } from '../routes/spreads.js'
 
 /**
  * #684 — an agent that can read a price, list pairs and see liquidity still
@@ -79,11 +77,16 @@ function failure(code: McpErrorCode, reason: string): LensMarketToolOutcome {
   return { ok: false, error: { code, reason } }
 }
 
-/** Shared schema for the asset argument used by both tools. */
-const assetProperty = {
-  type: 'string',
-  description: 'Asset code, or code:issuer for an issued asset (e.g. "XLM" or "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5").',
-} as const
+/**
+ * The argument an input error names, or undefined for any other error. The
+ * errors are recognised by name because importing their classes would load the
+ * database driver into every MCP server.
+ */
+function inputErrorField(err: unknown, name: string): string | undefined {
+  return err instanceof Error && err.name === name
+    ? String((err as Error & { field?: unknown }).field)
+    : undefined
+}
 
 const networkProperty = {
   type: 'string',
@@ -262,8 +265,9 @@ export async function callLensMarketTool(
       const result = await queries.getVolumes(typedArgs.asset, typedArgs.window, typedArgs.network)
       return { ok: true, result }
     } catch (err) {
-      if (err instanceof VolumesInputError) {
-        return failure(MCP_ERROR_CODES.ERR_BAD_REQUEST, `Invalid argument '${err.field}': ${err.message}`)
+      const field = inputErrorField(err, 'VolumesInputError')
+      if (field !== undefined) {
+        return failure(MCP_ERROR_CODES.ERR_BAD_REQUEST, `Invalid argument '${field}': ${(err as Error).message}`)
       }
       throw err
     }
@@ -275,8 +279,9 @@ export async function callLensMarketTool(
     const result = await queries.getSpreads(typedArgs.asset, typedArgs.window, typedArgs.network)
     return { ok: true, result }
   } catch (err) {
-    if (err instanceof SpreadsInputError) {
-      return failure(MCP_ERROR_CODES.ERR_BAD_REQUEST, `Invalid argument '${err.field}': ${err.message}`)
+    const field = inputErrorField(err, 'SpreadsInputError')
+    if (field !== undefined) {
+      return failure(MCP_ERROR_CODES.ERR_BAD_REQUEST, `Invalid argument '${field}': ${(err as Error).message}`)
     }
     throw err
   }

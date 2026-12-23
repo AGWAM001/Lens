@@ -152,6 +152,19 @@ describe('lens market MCP tools — surface', () => {
     }
   })
 
+  it('refuses CODE:ISSUER with ERR_BAD_REQUEST naming the asset argument', async () => {
+    const server = buildServer()
+    const asset = 'USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+    for (const name of ['lens_get_volumes', 'lens_get_spreads']) {
+      const response = await server.callTool(name, { asset })
+      expect(response.isError).toBe(true)
+      const payload = JSON.parse(response.content[0].text)
+      expect(payload.code).toBe('ERR_BAD_REQUEST')
+      expect(payload.reason).toMatch(/'asset'/)
+    }
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
   it('rejects unrecognised arguments', async () => {
     const server = buildServer()
     for (const name of ['lens_get_volumes', 'lens_get_spreads']) {
@@ -374,5 +387,7 @@ describe('marketTools module isolation', () => {
     expect(src).not.toMatch(/require\(['"]pg['"]\)/)
     expect(src).not.toMatch(/from ['"]pg['"]/)
     expect(src).not.toMatch(/from ['"]@prisma/)
+    // The route modules import the database, so only their types may be used here.
+    expect(src).not.toMatch(/^import (?!type\b).*from ['"]\.\.\/routes\//m)
   })
 })

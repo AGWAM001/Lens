@@ -138,11 +138,7 @@ export type LensScreenPairsArguments = z.infer<typeof LENS_SCREEN_PAIRS_ARGUMENT
 const assetArg = z
   .string()
   .min(1, 'asset cannot be empty')
-  .describe(
-    'Asset to query. Use the bare code for XLM (e.g. "XLM") or code:issuer for issued assets ' +
-    '(e.g. "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"). ' +
-    'Never shorten or guess the issuer; copy it from lens_list_pairs.',
-  );
+  .describe('Bare asset code, e.g. XLM or USDC. Not CODE:ISSUER; the answer covers every issuer of that code.');
 
 export const LENS_GET_VOLUMES_ARGUMENTS_SCHEMA = z
   .object({
