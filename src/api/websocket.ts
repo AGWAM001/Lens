@@ -70,7 +70,8 @@ function parseQueryPairs(raw: unknown): string[] {
  *
  * `code` is a member of `ERROR_CODES` (`src/errors.ts`) — the same set
  * the HTTP API emits — so a client branches on one vocabulary across both
- * transports. `status` is the HTTP status the equivalent HTTP refusal would
+ * transports. The one exception is `too_many_pairs`, which only `/ws` sends.
+ * `status` is the HTTP status the equivalent HTTP refusal would
  * carry. Two frames carry one extra field, and no others do:
  * `payment_required` adds `requirements` (what to pay), and `internal_error`
  * adds `correlationId` with the generic internal-error message only — the
@@ -83,6 +84,8 @@ function parseQueryPairs(raw: unknown): string[] {
  * | `payment_required` | 402    | 4003       |
  * | `payment_invalid`  | 402    | 4004       |
  * | `internal_error`   | 500    | 4005       |
+ * | `unknown_pair`     | 400    | 4006       |
+ * | `too_many_pairs`   | 400    | 4007       |
  *
  * The close codes are in RFC 6455 §7.4.2's private-use range (4000–4999),
  * one per refusal, so a client that only sees the close can still tell the
@@ -92,10 +95,17 @@ function parseQueryPairs(raw: unknown): string[] {
  * server shutdown. The close reason is the error `code` itself: short,
  * stable, and well under RFC 6455's 123-byte reason limit.
  */
-type WsRefusalCode = Extract<
-  ErrorCode,
-  'bad_network' | 'unsupported' | 'payment_required' | 'payment_invalid' | 'internal_error'
->
+type WsRefusalCode =
+  | Extract<
+      ErrorCode,
+      | 'bad_network'
+      | 'unsupported'
+      | 'payment_required'
+      | 'payment_invalid'
+      | 'internal_error'
+      | 'unknown_pair'
+    >
+  | 'too_many_pairs'
 
 export const WS_REFUSAL_CLOSE_CODES: Record<WsRefusalCode, number> = {
   bad_network: 4001,
@@ -103,6 +113,8 @@ export const WS_REFUSAL_CLOSE_CODES: Record<WsRefusalCode, number> = {
   payment_required: 4003,
   payment_invalid: 4004,
   internal_error: 4005,
+  unknown_pair: 4006,
+  too_many_pairs: 4007,
 }
 
 /** Sends the one error frame for a refusal, then closes with its code. */
@@ -192,26 +204,14 @@ export async function registerWebSocket(app: FastifyInstance) {
     let selectedPairs: string[] = ['*']
     if (requestedPairs.length > 0) {
       if (requestedPairs.length > MAX_PAIRS_PER_CONNECTION) {
-        socket.send(JSON.stringify({
-          type: 'error',
-          status: 400,
-          code: 'too_many_pairs',
-          message: `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`,
-        }))
-        socket.close()
+        refuse(socket, 'too_many_pairs', 400, `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`)
         return
       }
       const resolvedPairs: string[] = []
       for (const rawPair of requestedPairs) {
         const pair = resolveWatchedPair(rawPair, network)
         if (!pair) {
-          socket.send(JSON.stringify({
-            type: 'error',
-            status: 400,
-            code: 'unknown_pair',
-            message: `Unknown pair "${rawPair}" for network ${network}`,
-          }))
-          socket.close()
+          refuse(socket, 'unknown_pair', 400, `Unknown pair "${rawPair}" for network ${network}`)
           return
         }
         if (!resolvedPairs.includes(pair)) resolvedPairs.push(pair)

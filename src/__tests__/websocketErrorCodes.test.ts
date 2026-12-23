@@ -209,4 +209,35 @@ describe('WebSocket /ws refusal error frames and close codes (Issue #659)', () =
       correlationId: frame.correlationId,
     })
   })
+
+  it('unknown_pair: an unwatched pair on connect gets a 400 frame and close 4006', async () => {
+    mockPaymentAddressFor.mockReturnValue(undefined)
+
+    const { frame, closeCode, closeReason } = await connectExpectingRefusal('/ws?network=testnet&pairs=NOPE/NOPE')
+
+    expect(frame).toEqual({
+      type: 'error',
+      code: 'unknown_pair',
+      status: 400,
+      message: 'Unknown pair "NOPE/NOPE" for network testnet',
+    })
+    expect(closeCode).toBe(4006)
+    expect(closeReason).toBe('unknown_pair')
+  })
+
+  it('too_many_pairs: more than 32 pairs on connect gets a 400 frame and close 4007', async () => {
+    mockPaymentAddressFor.mockReturnValue(undefined)
+    const pairs = Array.from({ length: 33 }, (_, i) => `CODE${i}/XLM`).join(',')
+
+    const { frame, closeCode, closeReason } = await connectExpectingRefusal(`/ws?network=testnet&pairs=${pairs}`)
+
+    expect(frame).toEqual({
+      type: 'error',
+      code: 'too_many_pairs',
+      status: 400,
+      message: 'At most 32 pairs may be subscribed per connection',
+    })
+    expect(closeCode).toBe(4007)
+    expect(closeReason).toBe('too_many_pairs')
+  })
 })
