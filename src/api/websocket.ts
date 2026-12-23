@@ -60,6 +60,34 @@ function parseQueryPairs(raw: unknown): string[] {
 }
 
 /**
+ * The pairs a connection asks for in its `pairs` parameter, as the keys the
+ * fan-out manager routes events with. Without the parameter it gets every pair.
+ */
+function selectPairs(
+  raw: unknown,
+  network: NetworkName,
+): { ok: true; pairs: string[] } | { ok: false; code: 'too_many_pairs' | 'unknown_pair'; message: string } {
+  const requested = parseQueryPairs(raw)
+  if (requested.length === 0) return { ok: true, pairs: ['*'] }
+  if (requested.length > MAX_PAIRS_PER_CONNECTION) {
+    return {
+      ok: false,
+      code: 'too_many_pairs',
+      message: `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`,
+    }
+  }
+  const pairs: string[] = []
+  for (const rawPair of requested) {
+    const pair = resolveWatchedPair(rawPair, network)
+    if (!pair) {
+      return { ok: false, code: 'unknown_pair', message: `Unknown pair "${rawPair}" for network ${network}` }
+    }
+    if (!pairs.includes(pair)) pairs.push(pair)
+  }
+  return { ok: true, pairs }
+}
+
+/**
  * The refusal contract for `/ws` (issue #659).
  *
  * Every refused connection gets exactly one error frame and then a close:
@@ -163,6 +191,15 @@ export async function registerWebSocket(app: FastifyInstance) {
       return
     }
 
+    // Before any payment is taken: a client that mistypes a pair must not pay
+    // for a stream it never gets.
+    const selection = selectPairs((req.query as any)?.pairs, network)
+    if (!selection.ok) {
+      refuse(socket, selection.code, 400, selection.message)
+      return
+    }
+    const selectedPairs = selection.pairs
+
     if (!paymentAddress) {
       app.log.warn('[ws] x402 disabled (no payment address configured for this network)')
     } else if (!paymentHeader) {
@@ -175,7 +212,7 @@ export async function registerWebSocket(app: FastifyInstance) {
           if (!isValid) {
             refuse(socket, 'payment_invalid', 402, 'Invalid payment')
           } else {
-            setupStream(socket, req, network)
+            setupStream(socket, network, selectedPairs)
           }
         })
         .catch(err => {
@@ -190,33 +227,14 @@ export async function registerWebSocket(app: FastifyInstance) {
       return
     }
 
-    setupStream(socket, req, network)
+    setupStream(socket, network, selectedPairs)
   })
 
-  function setupStream(socket: any, req: FastifyRequest, network: NetworkName) {
+  function setupStream(socket: any, network: NetworkName, selectedPairs: string[]) {
     const sendError = (code: string, message: string) => {
       if (socket.readyState === 1) {
         socket.send(JSON.stringify({ type: 'error', code, message }))
       }
-    }
-
-    const requestedPairs = parseQueryPairs((req.query as any)?.pairs)
-    let selectedPairs: string[] = ['*']
-    if (requestedPairs.length > 0) {
-      if (requestedPairs.length > MAX_PAIRS_PER_CONNECTION) {
-        refuse(socket, 'too_many_pairs', 400, `At most ${MAX_PAIRS_PER_CONNECTION} pairs may be subscribed per connection`)
-        return
-      }
-      const resolvedPairs: string[] = []
-      for (const rawPair of requestedPairs) {
-        const pair = resolveWatchedPair(rawPair, network)
-        if (!pair) {
-          refuse(socket, 'unknown_pair', 400, `Unknown pair "${rawPair}" for network ${network}`)
-          return
-        }
-        if (!resolvedPairs.includes(pair)) resolvedPairs.push(pair)
-      }
-      selectedPairs = resolvedPairs
     }
 
     app.log.info({ network }, '[ws] Connection authorized')

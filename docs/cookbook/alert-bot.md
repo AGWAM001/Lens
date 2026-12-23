@@ -221,13 +221,18 @@ do not recognize; do not assume every delivery is a threshold alert.
 
 ## Paying for the stream
 
-If the server sets `ORACLE_PAYMENT_ADDRESS`, the `/ws` stream is x402-gated
+If the server sets a payment address for your network
+(`ORACLE_PAYMENT_ADDRESS` for both, or `ORACLE_PAYMENT_ADDRESS_TESTNET` /
+`ORACLE_PAYMENT_ADDRESS_MAINNET` for one), the `/ws` stream is x402-gated
 and the first frame will be a `402` with `requirements`. Sign a payment
 with `@x402/stellar`, base64-encode it, and pass it via `ALERT_BOT_PAYMENT`
 (sent as the `X-PAYMENT` header on connect). See the
 [README payment walkthrough](../../README.md#4-nodejs--automatic-payment-with-x402fetch--x402stellar)
-for how to produce that header. On testnet (the default), gating is off and
-no payment is needed.
+for how to produce that header.
+
+A server without any payment address streams for free on both networks. When
+only one network has an address, `/ws` on the other one is refused with
+`unsupported` (`402`, close code 4002).
 
 ## How Lens evaluates server-side webhooks
 

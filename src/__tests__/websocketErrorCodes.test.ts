@@ -240,4 +240,27 @@ describe('WebSocket /ws refusal error frames and close codes (Issue #659)', () =
     expect(closeCode).toBe(4007)
     expect(closeReason).toBe('too_many_pairs')
   })
+
+  it.each([
+    ['unknown_pair', 'NOPE/NOPE', 4006],
+    ['too_many_pairs', Array.from({ length: 33 }, (_, i) => `CODE${i}/XLM`).join(','), 4007],
+  ])('%s is refused before a payment is checked or settled', async (code, pairs, expectedClose) => {
+    mockPaymentAddressFor.mockReturnValue(PAYMENT_ADDRESS)
+    const verify = vi.fn().mockResolvedValue({ isValid: true })
+    const settle = vi.fn().mockResolvedValue(undefined)
+    mockGetX402ResourceServer.mockResolvedValue({ verify, settle })
+    const payment = Buffer.from(JSON.stringify({ test: 'payment' })).toString('base64url')
+
+    const { frame, closeCode, closeReason } = await connectExpectingRefusal(
+      `/ws?network=testnet&pairs=${pairs}&payment=${payment}`,
+    )
+
+    expect(frame.code).toBe(code)
+    expect(frame.status).toBe(400)
+    expect(closeCode).toBe(expectedClose)
+    expect(closeReason).toBe(code)
+    expect(mockGetX402ResourceServer).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+    expect(settle).not.toHaveBeenCalled()
+  })
 })

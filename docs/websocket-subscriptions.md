@@ -17,6 +17,9 @@ unwatched pair is rejected with an `error` frame that names it, and the socket
 closes with code 4006 (`unknown_pair`). More than 32 pairs are rejected the same
 way, with code 4007 (`too_many_pairs`).
 
+On a server that charges for the stream, both are checked before the payment, so
+a mistyped pair costs nothing.
+
 A client that names no pair keeps the wildcard behaviour: it receives every
 pair on its network.
 
