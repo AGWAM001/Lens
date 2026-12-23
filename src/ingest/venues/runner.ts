@@ -7,7 +7,7 @@ import { runCycleWithDeadline } from '../cycleDeadline'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import { ingest_cycle_duration_seconds, ingest_errors_total, markIngestSuccess } from '../../metrics'
-import { recordVenueWrite } from '../../venueHeartbeat'
+import { DEFAULT_STALENESS_MS, recordVenueWrite, setVenueStalenessThreshold } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:runner')
 
@@ -138,6 +138,14 @@ export async function startVenueAdapter(
   }
 
   log.info({ venue: adapter.name, network }, 'starting venue adapter')
+
+  // A venue polled rarely needs a longer bound, or it would look stale between
+  // two good polls (#219).
+  setVenueStalenessThreshold(
+    adapter.source,
+    network,
+    Math.max(DEFAULT_STALENESS_MS, 3 * adapter.getPollIntervalMs(network))
+  )
 
   const ingestLog = createLogger(`ingester:${adapter.name.toLowerCase()}`)
   let consecutiveErrors = 0

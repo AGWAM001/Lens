@@ -108,7 +108,10 @@ apart (#219):
   successful read. A cycle that Lens abandons at its own deadline is not
   counted.
 
-`GET /status` shows the same values under `venueHeartbeats`.
+`GET /status` shows the same values under `venueHeartbeats`, for every enabled
+venue. An entry is `stale` once the last successful read is older than its
+bound: five minutes, or three poll intervals where that is longer. The age of
+the last write does not count.
 
 The heartbeat reports; it does not decide what a price is made of. A venue is
 left out of the price of a pair as soon as its last read for that pair failed

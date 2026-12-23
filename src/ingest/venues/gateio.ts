@@ -25,6 +25,7 @@ import {
   startVenueAdapter,
 } from './runner'
 import { fetchWithTimeout } from '../../fetch'
+import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:gateio')
 
@@ -111,11 +112,16 @@ export interface GateioOrderBookResponse {
 
 /**
  * Fetches ticker from Gate.io spot tickers endpoint.
+ *
+ * `null` means "no price", whatever the reason. The ingester passes
+ * `heartbeatNetwork`, so the reason still reaches the venue's heartbeat (#219):
+ * a pair Gate.io does not list (HTTP 400) is an answer, any other error is not.
  */
 export async function fetchGateioTicker(
   base: string,
   quote: string,
-  baseUrl: string = GATEIO_DEFAULT_API_URL
+  baseUrl: string = GATEIO_DEFAULT_API_URL,
+  heartbeatNetwork?: NetworkName
 ): Promise<CexTicker | null> {
   const creds = getGateioCredentials()
   if (!creds) return null
@@ -130,10 +136,15 @@ export async function fetchGateioTicker(
     const res = await fetchWithTimeout(url, { headers })
     if (!res.ok) {
       log.warn({ symbol, status: res.status }, 'Gate.io ticker fetch non-ok')
+      if (heartbeatNetwork) {
+        if (res.status === 400) recordVenueReadSuccess(GATEIO_SOURCE_NAME, heartbeatNetwork)
+        else recordVenueFailure(GATEIO_SOURCE_NAME, heartbeatNetwork)
+      }
       return null
     }
 
     const records = (await res.json()) as GateioTickerRecord[]
+    if (heartbeatNetwork) recordVenueReadSuccess(GATEIO_SOURCE_NAME, heartbeatNetwork)
     if (!Array.isArray(records) || records.length === 0) {
       return null
     }
@@ -160,6 +171,7 @@ export async function fetchGateioTicker(
     }
   } catch (err) {
     log.error({ symbol, err }, 'failed to fetch Gate.io ticker')
+    if (heartbeatNetwork) recordVenueFailure(GATEIO_SOURCE_NAME, heartbeatNetwork)
     return null
   }
 }
@@ -259,7 +271,7 @@ export async function ingestGateioPair(
   const creds = getGateioCredentials()
   if (!creds) return
 
-  const ticker = await fetchGateioTicker(pair.assetA.code, pair.assetB.code)
+  const ticker = await fetchGateioTicker(pair.assetA.code, pair.assetB.code, undefined, network)
   if (!ticker) return
   if (signal?.aborted) return
 

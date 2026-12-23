@@ -50,8 +50,13 @@ import {
   startVenueAdapter,
 } from './runner'
 import { createLogger } from '../../logger'
+import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
+import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:phoenix')
+
+/** `price_points.source` for Phoenix, and its key in the source-failure record. */
+export const PHOENIX_SOURCE = phoenixVenueDescription.source
 
 // Ephemeral fee-payer account: simulation never charges it.
 const FEE_PAYER_KEYPAIR = Keypair.random()
@@ -490,6 +495,10 @@ const defaultDeps: PhoenixIngestDeps = { discoverPools, fetchPoolReserves }
  * whose reserves cannot be read is logged and skipped; the cycle continues with
  * the remaining pools and returns normally, so this venue's RPC being down looks
  * exactly like "no Phoenix price today" and nothing else.
+ *
+ * The difference is kept in two records (#219): when no pool of the pair could
+ * be read, the pair's source failure leaves Phoenix out of the aggregate, and
+ * the venue's heartbeat counts the failed poll.
  */
 export async function ingestPhoenixPair(
   pair: WatchedPair,
@@ -503,12 +512,18 @@ export async function ingestPhoenixPair(
     await writeVenuePricePoints('Phoenix', points, p, n)
   }
 ): Promise<void> {
+  let read = false
   try {
     const pools = await deps.discoverPools(network)
+    // Nothing listed and nothing cached: an empty factory answers the same as
+    // an RPC that is down (see refresh), so this is not a successful read. It
+    // does not say which pairs failed either.
+    if (pools.length === 0) recordVenueFailure(PHOENIX_SOURCE, network)
     const matching = pools.filter((pool) => poolMatchesPair(pool, pair, network))
 
     if (matching.length === 0) {
       log.debug(`no pool quotes ${pair.pairKey} on ${network} — skipping`)
+      if (pools.length > 0) clearSourceFailure(PHOENIX_SOURCE, network, pair.pairKey)
       return
     }
 
@@ -520,6 +535,7 @@ export async function ingestPhoenixPair(
         log.debug(`pool ${pool.poolAddress} unreadable — skipping`)
         continue
       }
+      read = true
       const derived = derivePhoenixPricePoints(reserves, pair, network)
       if (derived.length === 0) {
         log.debug(`pool ${pool.poolAddress} has no quotable price — skipping`)
@@ -528,11 +544,23 @@ export async function ingestPhoenixPair(
       points.push(...derived)
     }
 
+    if (!read) {
+      const err = new Error(`none of the ${matching.length} Phoenix pool(s) of the pair could be read`)
+      log.warn({ pair: pair.pairKey, network }, err.message)
+      recordSourceFailure(PHOENIX_SOURCE, network, pair.pairKey, err)
+      recordVenueFailure(PHOENIX_SOURCE, network)
+      return
+    }
+    clearSourceFailure(PHOENIX_SOURCE, network, pair.pairKey)
+    recordVenueReadSuccess(PHOENIX_SOURCE, network)
+
     if (points.length === 0) return
     await writePoints(points, pair, network)
   } catch (err) {
     // Belt-and-braces: nothing in this venue may reject into the runner.
     log.error({ err }, `ingest cycle for ${pair.pairKey} on ${network} failed`)
+    if (!read) recordSourceFailure(PHOENIX_SOURCE, network, pair.pairKey, err)
+    recordVenueFailure(PHOENIX_SOURCE, network)
   }
 }
 

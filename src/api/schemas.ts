@@ -156,7 +156,7 @@ export const statusResponseSchema = {
       type: 'array',
       items: {
         type: 'object',
-        required: ['venue', 'network', 'lastSuccess', 'lastWrite', 'consecutiveFailures', 'stalenessThresholdMs'],
+        required: ['venue', 'network', 'lastSuccess', 'lastWrite', 'consecutiveFailures', 'stalenessThresholdMs', 'stale'],
         additionalProperties: false,
         properties: {
           venue: { type: 'string' },
@@ -165,6 +165,7 @@ export const statusResponseSchema = {
           lastWrite: { type: ['string', 'null'] },
           consecutiveFailures: { type: 'integer' },
           stalenessThresholdMs: { type: 'integer' },
+          stale: { type: 'boolean' },
         },
       },
     },

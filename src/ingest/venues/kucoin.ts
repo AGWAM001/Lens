@@ -25,6 +25,7 @@ import {
   startVenueAdapter,
 } from './runner'
 import { fetchWithTimeout } from '../../fetch'
+import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:kucoin')
 
@@ -114,13 +115,21 @@ export interface KuCoinOrderBookResponse {
   }
 }
 
+/** KuCoin's `code` for an accepted request; a refused one can arrive with HTTP 200. */
+const KUCOIN_OK_CODE = '200000'
+
 /**
  * Fetches the latest ticker from KuCoin Level 1 endpoint.
+ *
+ * `null` means "no price", whatever the reason. The ingester passes
+ * `heartbeatNetwork`, so the reason still reaches the venue's heartbeat (#219):
+ * a pair KuCoin does not list is an answer, a refused or failed request is not.
  */
 export async function fetchKuCoinTicker(
   base: string,
   quote: string,
-  baseUrl: string = KUCOIN_DEFAULT_API_URL
+  baseUrl: string = KUCOIN_DEFAULT_API_URL,
+  heartbeatNetwork?: NetworkName
 ): Promise<CexTicker | null> {
   const creds = getKuCoinCredentials()
   if (!creds) return null
@@ -135,10 +144,15 @@ export async function fetchKuCoinTicker(
     const res = await fetchWithTimeout(url, { headers })
     if (!res.ok) {
       log.warn({ symbol, status: res.status }, 'KuCoin ticker fetch non-ok')
+      if (heartbeatNetwork) recordVenueFailure(KUCOIN_SOURCE_NAME, heartbeatNetwork)
       return null
     }
 
     const json = (await res.json()) as KuCoinTickerResponse
+    if (heartbeatNetwork) {
+      if (json.code !== undefined && json.code !== KUCOIN_OK_CODE) recordVenueFailure(KUCOIN_SOURCE_NAME, heartbeatNetwork)
+      else recordVenueReadSuccess(KUCOIN_SOURCE_NAME, heartbeatNetwork)
+    }
     if (!json.data || !json.data.price) {
       return null
     }
@@ -160,6 +174,7 @@ export async function fetchKuCoinTicker(
     }
   } catch (err) {
     log.error({ symbol, err }, 'failed to fetch KuCoin ticker')
+    if (heartbeatNetwork) recordVenueFailure(KUCOIN_SOURCE_NAME, heartbeatNetwork)
     return null
   }
 }
@@ -260,7 +275,7 @@ export async function ingestKuCoinPair(
   const creds = getKuCoinCredentials()
   if (!creds) return
 
-  const ticker = await fetchKuCoinTicker(pair.assetA.code, pair.assetB.code)
+  const ticker = await fetchKuCoinTicker(pair.assetA.code, pair.assetB.code, undefined, network)
   if (!ticker) return
   if (signal?.aborted) return
 

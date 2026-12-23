@@ -50,6 +50,7 @@ import {
   startVenueAdapter,
 } from './runner'
 import { createLogger } from '../../logger'
+import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:defindex')
 
@@ -348,7 +349,11 @@ export async function ingestDeFindexVault(
 ): Promise<void> {
   try {
     const snapshot = await _read(vaultAddress, network)
-    if (!snapshot) return
+    if (!snapshot) {
+      recordVenueFailure(DEFINDEX_SOURCE, network)
+      return
+    }
+    recordVenueReadSuccess(DEFINDEX_SOURCE, network)
 
     const derived = deriveDeFindexPricePoints(snapshot)
     if (derived.length === 0) {
@@ -368,6 +373,7 @@ export async function ingestDeFindexVault(
     )
   } catch (err) {
     log.error({ vault: vaultAddress, network, err }, 'vault ingest failed')
+    recordVenueFailure(DEFINDEX_SOURCE, network)
   }
 }
 
@@ -384,6 +390,9 @@ export async function ingestDeFindexNetwork(
   const vaults = await _discover(network)
   if (vaults.length === 0) {
     log.debug({ network }, 'no vaults discovered')
+    // fetchTotalVaults answers 0 for "none" and for "the RPC is down" alike, so
+    // this is not a successful read (#219).
+    recordVenueFailure(DEFINDEX_SOURCE, network)
     return
   }
   for (const vault of vaults) {

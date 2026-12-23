@@ -28,6 +28,7 @@ export interface AggregatedPriceFields {
   vwap24h: number
   priceChange24h: number | null
   sources: number
+  excludedVenues?: string[]
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
   lastObservationAgeSeconds: number | null
@@ -67,6 +68,8 @@ export type LensPriceResult = {
   orientation: 'quote-per-base'
   price: number
   sources: number
+  /** On-chain venues left out of this price because their last read failed (#219). */
+  excludedVenues: string[]
   confidence: AggregatedPriceFields['confidence']
   lastTradeAgeSeconds: number | null
   lastObservationAgeSeconds: number | null
@@ -162,6 +165,11 @@ export const lensPriceToolDefinition = () => ({
       orientation: { type: 'string', enum: ['quote-per-base'] },
       price: { type: 'number' },
       sources: { type: 'integer' },
+      excludedVenues: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'On-chain venues left out of this price because their last read failed.',
+      },
       confidence: { type: 'string', enum: ['high', 'medium', 'low', 'unknown'] },
       lastTradeAgeSeconds: { type: ['number', 'null'] },
       lastObservationAgeSeconds: { type: ['number', 'null'] },
@@ -183,7 +191,7 @@ export const lensPriceToolDefinition = () => ({
       lastUpdated: { type: 'string' },
     },
     required: [
-      'network', 'pairKey', 'base', 'quote', 'direction', 'orientation', 'price', 'sources',
+      'network', 'pairKey', 'base', 'quote', 'direction', 'orientation', 'price', 'sources', 'excludedVenues',
       'confidence', 'lastTradeAgeSeconds', 'lastObservationAgeSeconds', 'stale',
       'vwap1m', 'vwap5m', 'vwap1h', 'vwap24h',
       'priceChange24h', 'volume24h', 'sdexPrice', 'ammPrice', 'sdexVolume24h', 'ammVolume24h',
@@ -426,6 +434,7 @@ export async function readLensPrice(
       orientation: 'quote-per-base',
       price: agg.price,
       sources: agg.sources,
+      excludedVenues: agg.excludedVenues ?? [],
       confidence: agg.confidence,
       lastTradeAgeSeconds: agg.lastTradeAgeSeconds,
       lastObservationAgeSeconds: agg.lastObservationAgeSeconds,

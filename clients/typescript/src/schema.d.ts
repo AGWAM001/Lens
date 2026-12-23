@@ -2530,7 +2530,7 @@ export interface operations {
                         retentionPath?: "starting" | "redis_queue" | "in_process";
                         /** @description Whether this deployment has an ADMIN_TOKEN configured, so an operator can tell a rejected token from a disabled admin surface. Reports only that a token is set, never any part of its value. Admin routes answer 503 admin_not_configured when this is false. */
                         adminConfigured?: boolean;
-                        /** @description One entry per venue: its last successful read, the last time it stored a new price, and how many polls in a row have failed since. A venue that answers without news keeps a recent lastSuccess while lastWrite ages; a venue that is down stops moving on both. */
+                        /** @description One entry per enabled venue: its last successful read, the last time it stored a new price, and how many polls in a row have failed since. A venue that answers without news keeps a recent lastSuccess while lastWrite ages; a venue that is down stops moving on both. */
                         venueHeartbeats?: {
                             venue: string;
                             /** @enum {string} */
@@ -2541,6 +2541,8 @@ export interface operations {
                             lastWrite: string | null;
                             consecutiveFailures: number;
                             stalenessThresholdMs: number;
+                            /** @description True once lastSuccess is older than stalenessThresholdMs, or when every poll so far failed. The age of lastWrite does not count, because an unchanged pool stores no new price. */
+                            stale: boolean;
                         }[];
                     };
                 };

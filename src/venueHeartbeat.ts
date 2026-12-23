@@ -1,35 +1,43 @@
 /**
- * Per-venue heartbeat registry.
+ * Per-venue heartbeat registry (#219).
  *
- * Tracks the last successful read, the last row written, and the number of
- * consecutive failures for every (venue, network) pair.  The aggregation layer
- * reads this to exclude venues whose most-recent write (price age) is older than
- * their configured staleness threshold, making a dead — or merely quiet —
- * adapter visibly absent from the aggregate rather than silently inflating it
- * with stale prices.
+ * Tracks the last successful read, the last new row and the number of failed
+ * polls in a row for every (venue, network) pair. A venue that is down and a
+ * venue with no news both stop producing rows; this is what tells them apart.
  *
- * Issue: #219
+ * It reports, it does not price. What leaves a price is decided per pair by
+ * `ingest/sourceFailures.ts`, which the aggregate reads: one failed read is
+ * enough there, without waiting for a bound to pass.
+ *
+ * `venue` is always the value written to `price_points.source`.
  */
 
 import type { NetworkName } from './config'
+import { describeVenues } from './ingest/venues/descriptions'
 import {
   venue_last_success_timestamp,
   venue_last_write_timestamp,
   venue_consecutive_failures,
 } from './metrics'
 
-/** Default staleness threshold: 5 minutes. Adapters may override per venue. */
+/** Default staleness bound: 5 minutes without a successful read. */
 export const DEFAULT_STALENESS_MS = 5 * 60 * 1000
 
 export interface VenueHeartbeat {
-  /** ISO timestamp of the last successful upstream read (data fetched without error). */
+  /** ISO timestamp of the last successful upstream read, with or without news. */
   lastSuccess: string | null
-  /** ISO timestamp of the last successful write to price_points. */
+  /** ISO timestamp of the last time a new row was stored in price_points. */
   lastWrite: string | null
-  /** How many poll cycles in a row ended in a failure (reset to 0 on success). */
+  /** How many polls in a row failed (reset to 0 by a successful read). */
   consecutiveFailures: number
-  /** Staleness threshold in ms; a venue whose lastWrite is older than this is excluded. */
+}
+
+export interface VenueHeartbeatReport extends VenueHeartbeat {
+  venue: string
+  network: NetworkName
+  /** The venue is stale once its last successful read is older than this. */
   stalenessThresholdMs: number
+  stale: boolean
 }
 
 /**
@@ -42,180 +50,103 @@ export interface VenueHeartbeat {
  */
 const registry = new Map<string, VenueHeartbeat>()
 
+/** Bounds that differ from the default, under the same key. */
+const thresholds = new Map<string, number>()
+
 function key(venue: string, network: NetworkName): string {
   return `${venue}:${network}`
 }
 
+function update(venue: string, network: NetworkName, change: Partial<VenueHeartbeat>): VenueHeartbeat {
+  const next = { ...getHeartbeat(venue, network), ...change }
+  registry.set(key(venue, network), next)
+  return next
+}
+
 /**
  * Return a copy of the current heartbeat for a venue, or a zero-state if it
- * has never been registered.
+ * has never been polled.
  */
 export function getHeartbeat(venue: string, network: NetworkName): VenueHeartbeat {
-  return registry.get(key(venue, network)) ?? {
-    lastSuccess: null,
-    lastWrite: null,
-    consecutiveFailures: 0,
-    stalenessThresholdMs: DEFAULT_STALENESS_MS,
-  }
+  return { lastSuccess: null, lastWrite: null, consecutiveFailures: 0, ...registry.get(key(venue, network)) }
 }
 
 /**
- * Return all known heartbeats as an array of `{ venue, network, ...heartbeat }`
- * objects, suitable for inclusion in `/status` responses.
+ * The heartbeats of one network, for `/status`: every enabled venue, polled yet
+ * or not, plus any other venue that has reported.
  */
-export function getAllHeartbeats(): Array<{ venue: string; network: NetworkName } & VenueHeartbeat> {
-  return [...registry.entries()].map(([k, hb]) => {
-    const [venue, network] = k.split(':') as [string, NetworkName]
-    return { venue, network, ...hb }
-  })
+export function listVenueHeartbeats(network: NetworkName): VenueHeartbeatReport[] {
+  const venues = new Set(describeVenues(network).filter((v) => v.enabled).map((v) => v.source))
+  for (const k of registry.keys()) {
+    const [venue, hbNetwork] = k.split(':')
+    if (hbNetwork === network) venues.add(venue)
+  }
+  return [...venues].map((venue) => ({
+    venue,
+    network,
+    ...getHeartbeat(venue, network),
+    stalenessThresholdMs: getVenueStalenessThreshold(venue, network),
+    stale: isVenueStale(venue, network),
+  }))
+}
+
+/** Set the staleness bound of one venue; the runner derives it from the poll interval. */
+export function setVenueStalenessThreshold(venue: string, network: NetworkName, ms: number): void {
+  thresholds.set(key(venue, network), ms)
+}
+
+export function getVenueStalenessThreshold(venue: string, network: NetworkName): number {
+  return thresholds.get(key(venue, network)) ?? DEFAULT_STALENESS_MS
 }
 
 /**
- * Record a successful upstream READ that produced no new rows.
+ * Record a successful upstream read.
  *
- * This is what separates a quiet venue from a dead one. A poll that reaches the
- * upstream, gets a well-formed (possibly empty) answer, and has nothing new to
- * write is a SUCCESS: the adapter is alive. Only `lastSuccess` moves;
- * `lastWrite` is left where it was so the price's age keeps advancing and its
- * stale rows are excluded from the aggregate. `consecutiveFailures` resets to 0.
- *
- * @param venue   Ingester source name, e.g. `'aquarius_amm'` or `'SDEX'`.
- * @param network The Stellar network this ingester is reading from.
- * @param stalenessThresholdMs  Optional override for the staleness window.
+ * A poll that reaches the upstream and gets a well-formed answer is a success
+ * even when there is nothing new to write: an unchanged pool stores no row.
+ * `lastWrite` is left where it was.
  */
-export function recordVenueReadSuccess(
-  venue: string,
-  network: NetworkName,
-  stalenessThresholdMs: number = DEFAULT_STALENESS_MS,
-): void {
-  const now = new Date().toISOString()
-  const existing = registry.get(key(venue, network))
-  const updated: VenueHeartbeat = {
-    lastSuccess: now,
-    lastWrite: existing?.lastWrite ?? null,
-    consecutiveFailures: 0,
-    stalenessThresholdMs: existing?.stalenessThresholdMs ?? stalenessThresholdMs,
-  }
-  registry.set(key(venue, network), updated)
-
+export function recordVenueReadSuccess(venue: string, network: NetworkName): void {
+  update(venue, network, { lastSuccess: new Date().toISOString(), consecutiveFailures: 0 })
   venue_last_success_timestamp.set({ venue, network }, Date.now() / 1000)
   venue_consecutive_failures.set({ venue, network }, 0)
 }
 
-/**
- * Record a successful WRITE of new price_points rows.
- *
- * Moves `lastWrite` to now. The read that produced these rows is recorded
- * separately (see {@link recordVenueReadSuccess}); a write implies a recent
- * successful read, so callers that do both should use {@link recordVenueSuccess}.
- */
+/** Record that at least one new price_points row was stored. */
 export function recordVenueWrite(venue: string, network: NetworkName): void {
-  const now = new Date().toISOString()
-  const existing = registry.get(key(venue, network)) ?? {
-    lastSuccess: null,
-    lastWrite: null,
-    consecutiveFailures: 0,
-    stalenessThresholdMs: DEFAULT_STALENESS_MS,
-  }
-  registry.set(key(venue, network), { ...existing, lastWrite: now })
-
+  update(venue, network, { lastWrite: new Date().toISOString() })
   venue_last_write_timestamp.set({ venue, network }, Date.now() / 1000)
 }
 
-/**
- * Record a successful upstream read AND write for a venue.
- *
- * Call this after new price_points rows have been committed.  Both
- * `lastSuccess` and `lastWrite` are set to now, and `consecutiveFailures` is
- * reset to 0.
- *
- * @param venue   Ingester source name, e.g. `'aquarius_amm'` or `'SDEX'`.
- * @param network The Stellar network this ingester is reading from.
- * @param stalenessThresholdMs  Optional override for the staleness window.
- */
-export function recordVenueSuccess(
-  venue: string,
-  network: NetworkName,
-  stalenessThresholdMs: number = DEFAULT_STALENESS_MS,
-): void {
-  recordVenueReadSuccess(venue, network, stalenessThresholdMs)
+/** Record a successful read that also stored new rows. */
+export function recordVenueSuccess(venue: string, network: NetworkName): void {
+  recordVenueReadSuccess(venue, network)
   recordVenueWrite(venue, network)
 }
 
 /**
- * Record a failed upstream read for a venue.
- *
- * Increments `consecutiveFailures`. `lastSuccess` and `lastWrite` are left
- * untouched — the existing (possibly stale) values remain visible so callers
- * can see exactly how long ago the last good data arrived.
- *
- * @param venue   Ingester source name.
- * @param network The Stellar network this ingester is reading from.
+ * Record a failed poll. `lastSuccess` and `lastWrite` stay as they were, so a
+ * reader sees how long ago the last good data arrived.
  */
 export function recordVenueFailure(venue: string, network: NetworkName): void {
-  const existing = registry.get(key(venue, network)) ?? {
-    lastSuccess: null,
-    lastWrite: null,
-    consecutiveFailures: 0,
-    stalenessThresholdMs: DEFAULT_STALENESS_MS,
-  }
-  const updated: VenueHeartbeat = {
-    ...existing,
-    consecutiveFailures: existing.consecutiveFailures + 1,
-  }
-  registry.set(key(venue, network), updated)
-
-  venue_consecutive_failures.set({ venue, network }, updated.consecutiveFailures)
+  const { consecutiveFailures } = update(venue, network, {
+    consecutiveFailures: getHeartbeat(venue, network).consecutiveFailures + 1,
+  })
+  venue_consecutive_failures.set({ venue, network }, consecutiveFailures)
 }
 
 /**
- * Return the set of venue names that are currently stale on the given network.
+ * True when the venue's last successful READ is older than its bound.
  *
- * A venue is stale when its most recent price — i.e. its last successful WRITE —
- * is older than its `stalenessThresholdMs`. Staleness is measured on write age,
- * not read age, because the thing being excluded is an old price: a venue that
- * is still reading successfully but has not produced a new row is exactly the
- * "quiet" case whose stale price must not keep influencing the aggregate.
- *
- * A venue that has never written falls back to its last successful read, so a
- * freshly registered venue that is reading fine but has not written yet is not
- * flagged; only one that has neither written nor read within the window is
- * stale. A venue that has only ever failed (no read, no write) is stale.
- *
- * Venues with no heartbeat at all (never polled) are NOT considered stale —
- * they may simply not apply to this network or may be in their first poll cycle.
- */
-export function getStaleVenues(network: NetworkName): string[] {
-  const now = Date.now()
-  const stale: string[] = []
-
-  for (const [k, hb] of registry.entries()) {
-    const [venue, hbNetwork] = k.split(':') as [string, NetworkName]
-    if (hbNetwork !== network) continue
-
-    if (isStaleHeartbeat(hb, now)) stale.push(venue)
-  }
-
-  return stale
-}
-
-/**
- * True if this venue is currently stale on the given network.
- *
- * A venue with no heartbeat entry is NOT considered stale.
+ * Not the last write: an unchanged pool writes no row, so by that measure a
+ * healthy venue with a quiet market would look dead. A venue that has only
+ * ever failed is stale; one that has not been polled yet is not.
  */
 export function isVenueStale(venue: string, network: NetworkName): boolean {
   const hb = registry.get(key(venue, network))
   if (!hb) return false
-  return isStaleHeartbeat(hb, Date.now())
-}
-
-function isStaleHeartbeat(hb: VenueHeartbeat, now: number): boolean {
-  // Price age first; fall back to the last successful read for a venue that has
-  // not written anything yet.
-  const reference = hb.lastWrite ?? hb.lastSuccess
-  if (reference === null) return true
-  return now - new Date(reference).getTime() > hb.stalenessThresholdMs
+  if (hb.lastSuccess === null) return true
+  return Date.now() - new Date(hb.lastSuccess).getTime() > getVenueStalenessThreshold(venue, network)
 }
 
 /**
@@ -223,4 +154,5 @@ function isStaleHeartbeat(hb: VenueHeartbeat, now: number): boolean {
  */
 export function _resetHeartbeats(): void {
   registry.clear()
+  thresholds.clear()
 }

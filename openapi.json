@@ -463,7 +463,7 @@
                     },
                     "venueHeartbeats": {
                       "type": "array",
-                      "description": "One entry per venue: its last successful read, the last time it stored a new price, and how many polls in a row have failed since. A venue that answers without news keeps a recent lastSuccess while lastWrite ages; a venue that is down stops moving on both.",
+                      "description": "One entry per enabled venue: its last successful read, the last time it stored a new price, and how many polls in a row have failed since. A venue that answers without news keeps a recent lastSuccess while lastWrite ages; a venue that is down stops moving on both.",
                       "items": {
                         "type": "object",
                         "required": [
@@ -472,7 +472,8 @@
                           "lastSuccess",
                           "lastWrite",
                           "consecutiveFailures",
-                          "stalenessThresholdMs"
+                          "stalenessThresholdMs",
+                          "stale"
                         ],
                         "properties": {
                           "venue": {
@@ -500,6 +501,10 @@
                           },
                           "stalenessThresholdMs": {
                             "type": "integer"
+                          },
+                          "stale": {
+                            "type": "boolean",
+                            "description": "True once lastSuccess is older than stalenessThresholdMs, or when every poll so far failed. The age of lastWrite does not count, because an unchanged pool stores no new price."
                           }
                         }
                       }
