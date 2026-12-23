@@ -32,7 +32,7 @@ import { getFailedSources, resetSourceFailures } from '../src/ingest/sourceFailu
 import { startVenueAdapter } from '../src/ingest/venues/runner'
 import { ingestPair as ingestSdex, sdexAdapter } from '../src/ingest/venues/sdex'
 import { ingestAquariusPair } from '../src/ingest/venues/aquarius'
-import { ingestPool as ingestSoroswapPool, _resetPoolToken0Cache } from '../src/ingest/venues/soroswap'
+import { ingestPool as ingestSoroswapPool, soroswapAdapter, _resetPoolToken0Cache } from '../src/ingest/venues/soroswap'
 import { ingestPhoenixPair } from '../src/ingest/venues/phoenix'
 import { ingestDeFindexNetwork } from '../src/ingest/venues/defindex'
 import { ingestKuCoinPair } from '../src/ingest/venues/kucoin'
@@ -159,6 +159,16 @@ describe('Soroswap', () => {
     await poll(null)
     expect(beat('soroswap_amm')).toEqual({ ...WROTE, failures: 1 })
   })
+
+  it('a token list without the pair is an answer, so a failure before it is over', async () => {
+    httpAnswers(503, {})
+    await soroswapAdapter.ingestPair(PAIR, NETWORK)
+    expect(beat('soroswap_amm')).toEqual(failed(1))
+
+    httpAnswers(200, { tokens: [{ ...tokenA, symbol: 'AQUA' }] })
+    await soroswapAdapter.ingestPair(PAIR, NETWORK)
+    expect(beat('soroswap_amm')).toEqual(QUIET)
+  })
 })
 
 describe('Phoenix', () => {
@@ -192,6 +202,14 @@ describe('Phoenix', () => {
     await poll(null, [])
     expect(beat('phoenix_amm')).toEqual(failed(1))
     expect(getFailedSources(NETWORK, PAIR.pairKey)).toEqual([])
+  })
+
+  it('a pool list without the pair is an answer, so a failure before it is over', async () => {
+    await poll(null, [])
+    expect(beat('phoenix_amm')).toEqual(failed(1))
+
+    await poll(null, [{ ...pool, tokenAAddress: 'ANOTHER', tokenBAddress: 'TOKEN' }])
+    expect(beat('phoenix_amm')).toEqual(QUIET)
   })
 })
 

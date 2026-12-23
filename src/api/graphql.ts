@@ -1108,7 +1108,8 @@ export const resolvers = {
       const cacheKey = `${activeNetwork}:${pairKey}`
       const cached = await getCachedPrice(cacheKey)
       if (cached) {
-        try { return JSON.parse(cached) } catch { /* fall through */ }
+        // A payload that an older release cached lacks the field, which GraphQL would refuse (#219).
+        try { return { excludedVenues: [], ...JSON.parse(cached) } } catch { /* fall through */ }
       }
 
       const agg = await getAggregatedPrice(pairKey, activeNetwork)

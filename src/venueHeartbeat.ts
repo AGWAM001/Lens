@@ -43,10 +43,9 @@ export interface VenueHeartbeatReport extends VenueHeartbeat {
 /**
  * In-process registry, keyed by `${venue}:${network}`.
  *
- * Heartbeats are intentionally not persisted — a fresh deploy starts with all
- * venues live, and the first poll cycle immediately updates every heartbeat.
- * Persisting state would complicate tests and add a dependency with no benefit
- * since each heartbeat covers at most one poll interval of uncertainty.
+ * Heartbeats are intentionally not persisted: they say what this process has
+ * read itself. After a start a venue has none until its first poll cycle ends,
+ * and `/status` shows that as `lastSuccess: null`.
  */
 const registry = new Map<string, VenueHeartbeat>()
 
@@ -136,11 +135,19 @@ export function recordVenueFailure(venue: string, network: NetworkName): void {
 }
 
 /**
+ * Record a poll cycle that Lens gave up on. It counts no failure, but a venue
+ * that was never read is then no longer "not polled yet": it is stale.
+ */
+export function recordVenueAbandoned(venue: string, network: NetworkName): void {
+  update(venue, network, {})
+}
+
+/**
  * True when the venue's last successful READ is older than its bound.
  *
  * Not the last write: an unchanged pool writes no row, so by that measure a
  * healthy venue with a quiet market would look dead. A venue that has only
- * ever failed is stale; one that has not been polled yet is not.
+ * ever failed or hung is stale; one that has not been polled yet is not.
  */
 export function isVenueStale(venue: string, network: NetworkName): boolean {
   const hb = registry.get(key(venue, network))
