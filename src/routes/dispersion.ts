@@ -9,6 +9,37 @@ import { apiError } from '../errors'
 
 /** Largest `limit` the routes accept; matches the cap in `queryDispersionHistory`. */
 export const DISPERSION_MAX_LIMIT = 500
+/** Rows returned when the request sends no `limit`. */
+export const DISPERSION_DEFAULT_LIMIT = 50
+
+/**
+ * Read the `limit` query parameter of the dispersion routes. Both routes use
+ * this, so the rule is in one place.
+ *
+ * Only plain digits are accepted. `parseInt` was used here before, and it
+ * reads the digits at the start and ignores the rest: `10abc` became 10,
+ * `2.9` became 2 and `1e3` became 1, each answered with a 200 and the wrong
+ * number of rows.
+ *
+ * A missing or empty value is the default. 0 is refused, and so is a value
+ * above the maximum: these routes refuse it, they do not lower it, which is
+ * why `parseLimit` from `src/pagination.ts` is not used.
+ */
+export function readDispersionLimit(
+  raw: unknown
+): { ok: true; limit: number } | { ok: false; message: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, limit: DISPERSION_DEFAULT_LIMIT }
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
+    return { ok: false, message: 'limit must be a positive integer' }
+  }
+  const limit = Number(raw)
+  if (limit <= 0) return { ok: false, message: 'limit must be a positive integer' }
+  if (limit > DISPERSION_MAX_LIMIT) {
+    return { ok: false, message: `limit must not exceed ${DISPERSION_MAX_LIMIT}` }
+  }
+  return { ok: true, limit }
+}
+
 export async function registerDispersionRoutes(app: FastifyInstance) {
   // GET /dispersion/:assetA/:assetB — query dispersion history and outlier attribution for a pair
   app.get<{
@@ -48,13 +79,11 @@ export async function registerDispersionRoutes(app: FastifyInstance) {
       return reply.status(400).send(apiError('invalid_parameter', 'from must not be later than to'))
     }
 
-    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 50
-    if (isNaN(limit) || limit <= 0) {
-      return reply.status(400).send(apiError('invalid_parameter', 'limit must be a positive integer'))
+    const limitResult = readDispersionLimit(req.query.limit)
+    if (!limitResult.ok) {
+      return reply.status(400).send(apiError('invalid_parameter', limitResult.message))
     }
-    if (limit > DISPERSION_MAX_LIMIT) {
-      return reply.status(400).send(apiError('invalid_parameter', `limit must not exceed ${DISPERSION_MAX_LIMIT}`))
-    }
+    const limit = limitResult.limit
 
     const pair = findWatchedPair(assetA, assetB, network)
     if (!pair) {
@@ -115,13 +144,11 @@ export async function registerDispersionRoutes(app: FastifyInstance) {
       return reply.status(400).send(apiError('invalid_parameter', 'from must not be later than to'))
     }
 
-    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 50
-    if (isNaN(limit) || limit <= 0) {
-      return reply.status(400).send(apiError('invalid_parameter', 'limit must be a positive integer'))
+    const limitResult = readDispersionLimit(req.query.limit)
+    if (!limitResult.ok) {
+      return reply.status(400).send(apiError('invalid_parameter', limitResult.message))
     }
-    if (limit > DISPERSION_MAX_LIMIT) {
-      return reply.status(400).send(apiError('invalid_parameter', `limit must not exceed ${DISPERSION_MAX_LIMIT}`))
-    }
+    const limit = limitResult.limit
 
     // `pair` is `assetA/assetB`, each a code, `native` or CODE:ISSUER — the same
     // forms the path route takes — resolved to the watched pair's stored key.
