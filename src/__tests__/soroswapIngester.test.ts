@@ -623,7 +623,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
     expect(getCachedPoolToken0(poolAddr)).toBe(xlmToken.address)
   })
 
-  it('derives price in soroswapAdapter.derive with correct mapping in both directions', () => {
+  it('derives price in soroswapAdapter.derive with correct mapping in both directions', async () => {
     const poolAddr = 'CPOOL_DERIVE_TEST_00000000000000000000000000000000000000001'
     const target: PoolEntry = {
       poolAddress: poolAddr,
@@ -633,7 +633,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
 
     // Forward: token_0 is tokenA
     setCachedPoolToken0(poolAddr, xlmToken.address)
-    const forwardPoints = soroswapAdapter.derive(
+    const forwardPoints = await soroswapAdapter.derive(
       [10_000_000n, 2_000_000n],
       target,
       mockPair as any,
@@ -645,7 +645,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
 
     // Reverse: token_0 is tokenB
     setCachedPoolToken0(poolAddr, usdcToken.address)
-    const reversePoints = soroswapAdapter.derive(
+    const reversePoints = await soroswapAdapter.derive(
       [2_000_000n, 10_000_000n],
       target,
       mockPair as any,
@@ -657,7 +657,7 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
 
     // Unknown token_0
     setCachedPoolToken0(poolAddr, 'CUNKNOWN_TOKEN')
-    const unmatchedPoints = soroswapAdapter.derive(
+    const unmatchedPoints = await soroswapAdapter.derive(
       [10_000_000n, 2_000_000n],
       target,
       mockPair as any,
@@ -667,6 +667,6 @@ describe('Soroswap token matching and reserve ordering (#632)', () => {
 
     // token_0 not read yet: no price instead of a guessed order
     _resetPoolToken0Cache()
-    expect(soroswapAdapter.derive([10_000_000n, 2_000_000n], target, mockPair as any, 'mainnet')).toHaveLength(0)
+    expect(await soroswapAdapter.derive([10_000_000n, 2_000_000n], target, mockPair as any, 'mainnet')).toHaveLength(0)
   })
 })
