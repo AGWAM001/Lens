@@ -6,6 +6,7 @@ import { activeNetwork, type NetworkName } from '../config'
 import '../middleware/network'
 
 import { apiError } from '../errors'
+import { formatValidationError } from '../validation'
 const RatesQuerySchema = z.object({
   asset: z.string().optional(),
   poolId: z.string().optional(),
@@ -79,7 +80,10 @@ export async function registerRateRoutes(app: FastifyInstance) {
   }>('/rates', { config: legacyReadPriceAccess() }, async (req, reply) => {
     const parsed = RatesQuerySchema.safeParse(req.query)
     if (!parsed.success) {
-      return reply.status(400).send(apiError('invalid_parameter', parsed.error.issues[0].message || 'Invalid parameters'))
+      // Name the parameter: a caller who sent asset, poolId and limit should
+      // not have to guess which one "Too big" is about. The code stays
+      // `invalid_parameter`, as clients already receive it.
+      return reply.status(400).send(formatValidationError(parsed.error, 'invalid_parameter'))
     }
     const network: NetworkName = req.network ?? parsed.data.network ?? activeNetwork
     const rows = await getLatestLendingRates(network, {
