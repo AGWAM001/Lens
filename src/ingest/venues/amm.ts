@@ -4,6 +4,7 @@ import { upsertPricePoints, getIndexerState, setIndexerCursor, prisma } from '..
 import { calculateStartingCursor, resolvePageLedgers } from '../toid'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
+import { recordVenueReadSuccess, recordVenueWrite, recordVenueFailure } from '../../venueHeartbeat'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import { ammVenueDescription } from './descriptions'
@@ -187,6 +188,7 @@ export async function snapshotPool(
       // Only a row that landed is announced to subscribers and webhooks.
       markIngestSuccess('AMM', network)
       if (inserted.length === 0) return
+      recordVenueWrite(AMM_SOURCE, network)
 
       const trackerKey = pair.pairKey
       setLastPrice('AMM', network, trackerKey, spotPrice)
@@ -270,6 +272,9 @@ export async function ingestPoolTrades(
       { signal }
     )
     const records = data._embedded?.records ?? []
+    // Horizon answered for this pool. No new trades and unchanged reserves
+    // write nothing, and the venue is still alive (#219).
+    recordVenueReadSuccess(AMM_SOURCE, network)
 
     if (!records.length) return
 
@@ -344,6 +349,7 @@ export async function ingestPoolTrades(
     const lastRecord = records[records.length - 1]
     await setIndexerCursor(stateId, lastRecord.paging_token, network, ledgers[ledgers.length - 1])
     if (inserted.length === 0) return
+    recordVenueWrite(AMM_SOURCE, network)
 
     const latest = inserted[inserted.length - 1]
     const trackerKey = pair.pairKey
@@ -371,6 +377,9 @@ export async function ingestPoolTrades(
     })
 
   } catch (err) {
+    // A cycle abandoned on its own deadline (#351) is our timeout, not a poll
+    // the venue failed.
+    if (!signal?.aborted) recordVenueFailure(AMM_SOURCE, network)
     if (err instanceof HorizonRateLimitError) throw err
     log.error({ pool: pool.id, err }, 'trade ingest error')
   }
@@ -388,16 +397,21 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
     // The rate-limit path (#348) still throws to back the cycle off, but the
     // AMM did fail for this pair and the aggregate has to know (#329).
     recordSourceFailure(AMM_SOURCE, network, pair.pairKey, err)
+    recordVenueFailure(AMM_SOURCE, network)
     throw err
   }
   if (!fetched.ok) {
     recordSourceFailure(AMM_SOURCE, network, pair.pairKey, fetched.error)
+    if (!signal?.aborted) recordVenueFailure(AMM_SOURCE, network)
     return
   }
   clearSourceFailure(AMM_SOURCE, network, pair.pairKey)
 
   const pools = fetched.data
   log.info({ pair: pair.pairKey, pools: pools.length }, 'found AMM pools')
+  // With pools, the read is complete once their trades have answered too; see
+  // ingestPoolTrades. Without any, this answer was the whole read.
+  if (pools.length === 0) recordVenueReadSuccess(AMM_SOURCE, network)
 
   await Promise.all(
     pools.map(async (pool) => {

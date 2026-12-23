@@ -19,6 +19,7 @@
 
 import { config, activeNetwork, type NetworkName } from '../../config'
 import { createLogger } from '../../logger'
+import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 import type { AssetId, WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import { coinbaseVenueDescription } from './descriptions'
@@ -180,13 +181,19 @@ export async function ingestCoinbasePair(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) return
-  if (!isCoinbaseEnabled(network)) return
+  if (!isCoinbaseEnabled(network) || !isCoinbasePricedPair(pair, network)) return
 
+  // The client answers null instead of throwing. Coinbase lists every pair the
+  // allow-list lets through, so no product and no ticker are failed reads (#219).
   const product = await discoverCoinbaseProduct(pair, network)
-  if (!product || signal?.aborted) return
-
-  const ticker = await getClient().fetchTicker(product.base, product.quote)
-  if (!ticker || signal?.aborted) return
+  if (signal?.aborted) return
+  const ticker = product && (await getClient().fetchTicker(product.base, product.quote))
+  if (signal?.aborted) return
+  if (!ticker) {
+    recordVenueFailure(COINBASE_SOURCE_NAME, network)
+    return
+  }
+  recordVenueReadSuccess(COINBASE_SOURCE_NAME, network)
 
   const points = deriveCoinbasePricePoints(ticker, pair, network)
   if (points.length === 0) return

@@ -124,6 +124,17 @@ describe('GraphQL pair resolution', () => {
       expect(body.data.getPrice.pairKey).toBe(PAIR_KEY)
     })
 
+    // #219: an older release cached the payload without the field, which is not nullable.
+    it('answers from a cached payload that does not name the excluded venues', async () => {
+      mocks.getCachedPrice.mockResolvedValue(JSON.stringify({ pairKey: PAIR_KEY, price: 1 }))
+      const body = await gql(
+        'query ($a: String!, $b: String!) { getPrice(assetA: $a, assetB: $b) { price excludedVenues } }',
+        { a: WATCHED_USDC, b: 'XLM' },
+      )
+      expect(body.errors).toBeUndefined()
+      expect(body.data.getPrice).toEqual({ price: 1, excludedVenues: [] })
+    })
+
     it('normalizes native to XLM', async () => {
       const body = await run('native', WATCHED_USDC)
       expect(body.errors).toBeUndefined()

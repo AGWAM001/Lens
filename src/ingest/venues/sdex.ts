@@ -8,6 +8,7 @@ import { upsertPricePoints, getIndexerState, setIndexerCursor } from '../../db'
 import { calculateStartingCursor, resolvePageLedgers } from '../toid'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
+import { recordVenueReadSuccess, recordVenueWrite, recordVenueFailure } from '../../venueHeartbeat'
 import type { WatchedPair } from '../../types'
 import {
   horizonAssetLabel,
@@ -229,6 +230,7 @@ export async function writeSdexPricePoints(
 
   await setIndexerCursor(stateId, lastPagingToken, network, finalLedger)
   if (inserted.length === 0) return
+  recordVenueWrite(SDEX_SOURCE, network)
 
   const latest = inserted[inserted.length - 1]
   const trackerKey = pair.pairKey
@@ -264,6 +266,7 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
     // The rate-limit path (#635) still throws to back the cycle off, but SDEX
     // did fail for this pair and the aggregate has to know (#329).
     recordSourceFailure(SDEX_SOURCE, network, pair.pairKey, err)
+    recordVenueFailure(SDEX_SOURCE, network)
     throw err
   }
   if (!fetched.ok) {
@@ -271,10 +274,15 @@ export async function ingestPair(pair: WatchedPair, network: NetworkName = activ
     // so the same page is retried next cycle instead of being skipped as
     // though it had been read and found empty.
     recordSourceFailure(SDEX_SOURCE, network, pair.pairKey, fetched.error)
+    // A cycle abandoned on its own deadline (#351) is our timeout, not a poll
+    // the venue failed; lastSuccess keeps ageing, so a hang still shows (#219).
+    if (!signal?.aborted) recordVenueFailure(SDEX_SOURCE, network)
     return
   }
   // Horizon answered — even with zero trades — so any earlier failure is over.
   clearSourceFailure(SDEX_SOURCE, network, pair.pairKey)
+  // Read, not write: a page with no new trades is a quiet venue, not a dead one (#219).
+  recordVenueReadSuccess(SDEX_SOURCE, network)
 
   const raw = fetched.data
   if (!raw) return

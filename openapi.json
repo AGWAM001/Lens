@@ -460,6 +460,54 @@
                     "adminConfigured": {
                       "type": "boolean",
                       "description": "Whether this deployment has an ADMIN_TOKEN configured, so an operator can tell a rejected token from a disabled admin surface. Reports only that a token is set, never any part of its value. Admin routes answer 503 admin_not_configured when this is false."
+                    },
+                    "venueHeartbeats": {
+                      "type": "array",
+                      "description": "One entry per enabled venue: its last successful read, the last time it stored a new price, and how many polls in a row have failed since. A venue that answers without news keeps a recent lastSuccess while lastWrite ages; a venue that is down stops moving on both.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "venue",
+                          "network",
+                          "lastSuccess",
+                          "lastWrite",
+                          "consecutiveFailures",
+                          "stalenessThresholdMs",
+                          "stale"
+                        ],
+                        "properties": {
+                          "venue": {
+                            "type": "string"
+                          },
+                          "network": {
+                            "type": "string",
+                            "enum": [
+                              "testnet",
+                              "mainnet"
+                            ]
+                          },
+                          "lastSuccess": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "lastWrite": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "consecutiveFailures": {
+                            "type": "integer"
+                          },
+                          "stalenessThresholdMs": {
+                            "type": "integer"
+                          },
+                          "stale": {
+                            "type": "boolean",
+                            "description": "True once lastSuccess is older than stalenessThresholdMs, or when every poll so far failed. The age of lastWrite does not count, because an unchanged pool stores no new price."
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -5638,6 +5686,13 @@
           "stale": {
             "type": "boolean",
             "description": "True if the last real trade is at least stalenessThresholdSeconds old, or if the pair has observations but no real trade."
+          },
+          "excludedVenues": {
+            "type": "array",
+            "description": "On-chain venues left out of this price because their last read for this pair failed. They count again after the next successful read. Empty when every venue answered.",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

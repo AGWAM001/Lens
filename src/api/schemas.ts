@@ -151,6 +151,24 @@ export const statusResponseSchema = {
         },
       },
     },
+    /** #219: the last read, the last new row and the failed polls in a row, per venue. */
+    venueHeartbeats: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['venue', 'network', 'lastSuccess', 'lastWrite', 'consecutiveFailures', 'stalenessThresholdMs', 'stale'],
+        additionalProperties: false,
+        properties: {
+          venue: { type: 'string' },
+          network: { type: 'string', enum: ['testnet', 'mainnet'] },
+          lastSuccess: { type: ['string', 'null'] },
+          lastWrite: { type: ['string', 'null'] },
+          consecutiveFailures: { type: 'integer' },
+          stalenessThresholdMs: { type: 'integer' },
+          stale: { type: 'boolean' },
+        },
+      },
+    },
     schema: {
       type: ['object', 'null'],
       required: ['valid', 'coreValid', 'missingTableCount', 'missingColumnCount', 'checkedAt'],
@@ -240,6 +258,9 @@ export const priceResponseSchema = {
     inputCount: { type: 'integer' },
     stalenessThresholdSeconds: { type: 'integer' },
     stale: { type: 'boolean' },
+    // Always sent. Not in `required`: a payload cached by the previous release
+    // has no such field, and the serializer would answer it with a 500.
+    excludedVenues: { type: 'array', items: { type: 'string' } },
     bestRoute: { type: 'string', enum: ['SDEX', 'AMM', 'SPLIT', 'UNKNOWN'] },
     lastUpdated: { type: 'string' },
   },

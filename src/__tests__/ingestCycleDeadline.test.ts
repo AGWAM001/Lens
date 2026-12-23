@@ -51,6 +51,7 @@ import type { VenueAdapter } from '../ingest/venues/types'
 import { ingestPair as sdexIngestPair, sdexAdapter } from '../ingest/venues/sdex'
 import { ingester_abandoned_cycles_total, ingest_errors_total } from '../metrics'
 import { getFailedSources, resetSourceFailures } from '../ingest/sourceFailures'
+import { getHeartbeat, isVenueStale } from '../venueHeartbeat'
 
 // Full issuer — never elide an address in a fixture (#351 house rule).
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
@@ -156,6 +157,10 @@ describe('slow upstream (#351 acceptance)', () => {
       // The labels #351 asks for: which loop, on which network.
       expect(v.labels).toMatchObject({ venue: 'SlowDEX', network: 'testnet' })
     }
+
+    // #219: it was never read, and /status must not take it for one that was not polled yet.
+    expect(getHeartbeat('slow_dex', 'testnet')).toMatchObject({ lastSuccess: null, consecutiveFailures: 0 })
+    expect(isVenueStale('slow_dex', 'testnet')).toBe(true)
   }, 15_000)
 
   it('never lets an abandoned cycle start a write, and never splits a unit that did start', async () => {

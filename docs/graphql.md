@@ -208,6 +208,7 @@ Composite pricing metrics aggregated across SDEX and AMM venues.
 | `sources` | `Int!` | Count of active venues contributing to the calculation. |
 | `confidence` | `String!` | Qualitative confidence indicator (e.g. `"HIGH"`, `"MEDIUM"`, `"LOW"`). |
 | `lastTradeAgeSeconds` | `Int` | Seconds elapsed since the most recent ingested trade. |
+| `excludedVenues` | `[String!]!` | On-chain venues left out because their last read failed. Empty when every venue answered. |
 
 #### `RouteInfo`
 Routing analysis determining optimal swap execution.

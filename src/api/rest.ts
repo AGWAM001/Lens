@@ -12,6 +12,7 @@ import { getBestRoute } from '../aggregator/bestRoute'
 import { pgPool } from '../db'
 import { config, getNetworkConfig, activeNetwork, type NetworkName } from '../config'
 import { isAdminConfigured } from './auth'
+import { listVenueHeartbeats } from '../venueHeartbeat'
 import '../middleware/network' // declares req.network on the FastifyRequest type
 import {
   statusResponseSchema,
@@ -159,6 +160,9 @@ export async function registerRESTRoutes(app: FastifyInstance) {
           subject: f.subject,
           at: f.at.toISOString(),
         })),
+        // #219: per venue, the last successful read, the last new row and the
+        // failed polls in a row, so a dead venue can be told from a quiet one.
+        venueHeartbeats: listVenueHeartbeats(network),
         schema: (() => {
           const cached = getCachedSchemaVerification()
           return cached
@@ -310,12 +314,13 @@ export async function registerRESTRoutes(app: FastifyInstance) {
         reply.header('x-decimal-format', 'string')
       }
 
+      // "window" is a reserved word in Postgres: unquoted it is a syntax error.
       const result = await pgPool.query(
-        `SELECT bucket, window, vwap::numeric, sdex_vwap::numeric, amm_vwap::numeric,
+        `SELECT bucket, "window", vwap::numeric, sdex_vwap::numeric, amm_vwap::numeric,
                 volume::numeric, trade_count, open_price::numeric, close_price::numeric,
                 high_price::numeric, low_price::numeric
          FROM price_aggregates
-         WHERE pair_key = $1 AND window = $2 AND network = $3
+         WHERE pair_key = $1 AND "window" = $2 AND network = $3
          ORDER BY bucket DESC
          LIMIT $4`,
         [pairKey, window, network, limit]

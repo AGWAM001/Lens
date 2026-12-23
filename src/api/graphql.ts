@@ -158,6 +158,8 @@ export const schema = `
     sources: Int!
     confidence: String!
     lastTradeAgeSeconds: Int
+    """On-chain venues left out because their last read failed."""
+    excludedVenues: [String!]!
   }
 
   type RouteInfo {
@@ -1106,7 +1108,8 @@ export const resolvers = {
       const cacheKey = `${activeNetwork}:${pairKey}`
       const cached = await getCachedPrice(cacheKey)
       if (cached) {
-        try { return JSON.parse(cached) } catch { /* fall through */ }
+        // A payload that an older release cached lacks the field, which GraphQL would refuse (#219).
+        try { return { excludedVenues: [], ...JSON.parse(cached) } } catch { /* fall through */ }
       }
 
       const agg = await getAggregatedPrice(pairKey, activeNetwork)
@@ -1232,7 +1235,8 @@ export const resolvers = {
           { code: 'PAIR_NOT_FOUND' },
         )
       }
-      const conditions: string[] = ['pair_key = $1', 'window = $2', 'network = $3']
+      // "window" is a reserved word in Postgres: unquoted it is a syntax error.
+      const conditions: string[] = ['pair_key = $1', '"window" = $2', 'network = $3']
       const params: any[] = [pair.pairKey, window, net]
 
       if (fromDate) {
@@ -1249,7 +1253,7 @@ export const resolvers = {
       const limitParam = `$${params.length}`
 
       const result = await pgPool.query(
-        `SELECT bucket, window, vwap, sdex_vwap, amm_vwap,
+        `SELECT bucket, "window", vwap, sdex_vwap, amm_vwap,
                 volume, trade_count, open_price, close_price,
                 high_price, low_price
          FROM price_aggregates

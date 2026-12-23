@@ -7,6 +7,7 @@ import { runCycleWithDeadline } from '../cycleDeadline'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import { ingest_cycle_duration_seconds, ingest_errors_total, markIngestSuccess } from '../../metrics'
+import { DEFAULT_STALENESS_MS, recordVenueAbandoned, recordVenueWrite, setVenueStalenessThreshold } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:runner')
 
@@ -70,6 +71,7 @@ export async function writeVenuePricePoints(
   if (inserted.length === 0) return
 
   const latest = inserted[inserted.length - 1]
+  recordVenueWrite(latest.source, network)
   const { currentPrice } = setLastPrice(venue, network, pair.pairKey, latest.price)
 
   // Off-chain venues (onChain: false in the registry) must not emit price
@@ -137,6 +139,14 @@ export async function startVenueAdapter(
 
   log.info({ venue: adapter.name, network }, 'starting venue adapter')
 
+  // A venue polled rarely needs a longer bound, or it would look stale between
+  // two good polls (#219).
+  setVenueStalenessThreshold(
+    adapter.source,
+    network,
+    Math.max(DEFAULT_STALENESS_MS, 3 * adapter.getPollIntervalMs(network))
+  )
+
   const ingestLog = createLogger(`ingester:${adapter.name.toLowerCase()}`)
   let consecutiveErrors = 0
   while (!options.stopSignal?.aborted) {
@@ -153,6 +163,8 @@ export async function startVenueAdapter(
         venue: adapter.name,
         network,
         cycle: async (signal) => {
+          // A venue that hangs from the first cycle on would otherwise look like one that was not polled yet (#219).
+          signal.addEventListener('abort', () => recordVenueAbandoned(adapter.source, network), { once: true })
           const pairs = getActivePairs(network)
           for (const pair of pairs) {
             // Abandonment checkpoint (#351): the deadline has fired — do not
