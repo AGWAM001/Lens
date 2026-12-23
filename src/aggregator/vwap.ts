@@ -365,6 +365,7 @@ export interface AggregatedPriceNumeric {
   sources: number
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
+  lastObservationAgeSeconds: number | null
   newestInputObservedAt: string | null
   inputCount: number
   stalenessThresholdSeconds: number
@@ -386,6 +387,7 @@ export interface AggregatedPriceString {
   sources: number
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
+  lastObservationAgeSeconds: number | null
   newestInputObservedAt: string | null
   inputCount: number
   stalenessThresholdSeconds: number
@@ -445,11 +447,21 @@ export async function getAggregatedPrice(
            ) latest`,
           [pairKey, network]
         ),
-    // Last trade timestamp and input count from healthy on-chain execution venues
+    // Last trade timestamp (from real trades with volume), newest observation of any kind, and input count in active window (1h) from healthy on-chain execution venues
     healthyOnChainSources.length === 0
-      ? Promise.resolve({ rows: [{ last_trade: null, input_count: '0' }] })
+      ? Promise.resolve({ rows: [{ last_trade: null, last_observation: null, input_count: '0' }] })
       : pgPool.query(
-          `SELECT MAX(timestamp) as last_trade, COUNT(*) as input_count FROM price_points
+          `SELECT
+             MAX(COALESCE(source_time, observed_at, timestamp)) FILTER (
+               WHERE source IN ('SDEX', 'AMM')
+                 AND base_volume::numeric > 0
+                 AND (event_id IS NULL OR event_id NOT LIKE 'amm-snapshot-%')
+             ) as last_trade,
+             MAX(COALESCE(observed_at, timestamp)) as last_observation,
+             COUNT(*) FILTER (
+               WHERE COALESCE(observed_at, timestamp) > NOW() - INTERVAL '1 hour'
+             ) as input_count
+           FROM price_points
            WHERE pair_key = $1 AND network = $2 AND source = ANY($3)`,
           [pairKey, network, healthyOnChainSources]
         ),
@@ -525,6 +537,8 @@ export async function getAggregatedPrice(
   const ammPrice = parseFloat(ammPriceRaw)
   const lastTrade = lastTradeResult.rows[0]?.last_trade
   const lastTradeAgeSeconds = lastTrade ? Math.floor((Date.now() - new Date(lastTrade).getTime()) / 1000) : null
+  const lastObservation = lastTradeResult.rows[0]?.last_observation
+  const lastObservationAgeSeconds = lastObservation ? Math.floor((Date.now() - new Date(lastObservation).getTime()) / 1000) : null
   const sources = parseInt(sourcesResult.rows[0]?.sources ?? '0', 10)
 
   const rawInputCount = lastTradeResult.rows[0]?.input_count
@@ -581,6 +595,7 @@ export async function getAggregatedPrice(
       sources,
       confidence,
       lastTradeAgeSeconds,
+      lastObservationAgeSeconds,
       newestInputObservedAt,
       inputCount,
       stalenessThresholdSeconds: staleThreshold,
@@ -603,6 +618,7 @@ export async function getAggregatedPrice(
     sources,
     confidence,
     lastTradeAgeSeconds,
+    lastObservationAgeSeconds,
     newestInputObservedAt,
     inputCount,
     stalenessThresholdSeconds: staleThreshold,
