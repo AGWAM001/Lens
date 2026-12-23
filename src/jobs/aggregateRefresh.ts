@@ -7,6 +7,7 @@ import { calculateVWAP, calculateOHLCV, getAggregatedPrice } from '../aggregator
 import { getBestRoute } from '../aggregator/bestRoute'
 import { createLogger } from '../logger'
 import { runJob } from './jobMetrics'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:aggregate-refresh')
 
@@ -22,7 +23,7 @@ function queueName(network: NetworkName): string {
 }
 
 function redisConnection() {
-  const url = process.env.REDIS_URL
+  const url = getEnvironment().REDIS_URL
   if (url) return { url }
   return { host: 'localhost', port: 6379 }
 }

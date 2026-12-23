@@ -4,6 +4,7 @@ import { config, activeNetwork, type NetworkName } from '../config'
 import { getOnChainSources } from '../ingest/venues'
 import '../middleware/network'
 import { findWatchedPair } from '../utils/watchedPair'
+import { getEnvironment } from '../environment'
 
 export const ON_CHAIN_SOURCES: readonly string[] = getOnChainSources()
 
@@ -92,7 +93,7 @@ export async function registerPremiumRoutes(app: FastifyInstance) {
       // 3. Check staleness against configurable bound
       const stalenessBoundSeconds =
         config.premium?.stalenessSeconds ??
-        parseInt(process.env.PREMIUM_STALENESS_SECONDS ?? '60', 10)
+        parseInt(getEnvironment().PREMIUM_STALENESS_SECONDS ?? '60', 10)
       const now = Date.now()
 
       if (!onChain || !bestCex) {

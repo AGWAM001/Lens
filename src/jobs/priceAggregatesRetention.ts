@@ -7,6 +7,7 @@ import { createLogger } from '../logger'
 import { getActivePairs } from '../pairsRegistry'
 import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:price-aggregates-retention')
 
@@ -29,13 +30,13 @@ const QUEUE_NAME = `${activeNetwork}:price-aggregates-retention`
  * answer to offer, and that answer is the hour rollup, which this job never
  * deletes.
  */
-export const PRICE_AGGREGATES_RETENTION_DAYS = Number(process.env.PRICE_AGGREGATES_RETENTION_DAYS ?? 30)
+export const PRICE_AGGREGATES_RETENTION_DAYS = Number(getEnvironment().PRICE_AGGREGATES_RETENTION_DAYS ?? 30)
 
 /** Maximum rows removed by one database statement during a retention run. */
-export const PRICE_AGGREGATES_PRUNE_BATCH_SIZE = Number(process.env.PRICE_AGGREGATES_PRUNE_BATCH_SIZE ?? 1_000)
+export const PRICE_AGGREGATES_PRUNE_BATCH_SIZE = Number(getEnvironment().PRICE_AGGREGATES_PRUNE_BATCH_SIZE ?? 1_000)
 
 /** Cap on batches per run/network, so first prune cannot drain unbounded backlog in one run. */
-export const PRICE_AGGREGATES_PRUNE_MAX_BATCHES = Number(process.env.PRICE_AGGREGATES_PRUNE_MAX_BATCHES ?? 100)
+export const PRICE_AGGREGATES_PRUNE_MAX_BATCHES = Number(getEnvironment().PRICE_AGGREGATES_PRUNE_MAX_BATCHES ?? 100)
 
 /**
  * How many of the newest rows of a single `(network, pair_key, window)` series
@@ -52,7 +53,7 @@ export const PRICE_AGGREGATES_PRUNE_MAX_BATCHES = Number(process.env.PRICE_AGGRE
  * the two stay equal, because this constant is only a promise while the route
  * still caps its limit there.
  */
-export const PRICE_AGGREGATES_KEEP_ROWS = Number(process.env.PRICE_AGGREGATES_KEEP_ROWS ?? 1_000)
+export const PRICE_AGGREGATES_KEEP_ROWS = Number(getEnvironment().PRICE_AGGREGATES_KEEP_ROWS ?? 1_000)
 
 /** Default pause in milliseconds between deletion batches to yield database locks. */
 export const DEFAULT_AGGREGATES_PRUNE_PAUSE_MS = 50
@@ -87,7 +88,7 @@ export interface AggregatePruneResult {
 }
 
 function redisConnection() {
-  const url = process.env.REDIS_URL
+  const url = getEnvironment().REDIS_URL
   if (url) return { url }
   return { host: 'localhost', port: 6379 }
 }

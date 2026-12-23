@@ -5,6 +5,7 @@ import { apiError } from '../errors'
 import { createLogger } from '../logger'
 import { parseAssetRef, usdPriceOf } from '../pricing/usdPrice'
 import { normalizeAssetCode } from './tvl'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('routes:fiat')
 
@@ -61,7 +62,7 @@ function builtInRateTable(): FiatRateTable {
  * Invalid or absent configuration is never fatal: invalid payloads log a warning and fall back
  * to the built-in static reference table.
  */
-export function resolveFiatRateTable(rawJson: string | undefined = process.env.FIAT_RATES_JSON): FiatRateTable {
+export function resolveFiatRateTable(rawJson: string | undefined = getEnvironment().FIAT_RATES_JSON): FiatRateTable {
   if (!rawJson || rawJson.trim() === '') {
     return builtInRateTable()
   }

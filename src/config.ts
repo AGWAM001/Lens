@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { Networks, StrKey } from '@stellar/stellar-sdk'
+import { getEnvironment, getEnvironmentValue } from './environment'
 import { createLogger } from './logger'
 import type { WatchedPair, AssetId } from './types'
 
@@ -316,30 +317,30 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
 
   // ── Horizon ──────────────────────────────────────────────────────────────
   const horizonUrl =
-    process.env[`HORIZON_URL_${suffix}`] ||
-    (network === 'testnet' ? process.env.HORIZON_URL : undefined) ||
+    getEnvironmentValue(`HORIZON_URL_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().HORIZON_URL : undefined) ||
     (network === 'mainnet'
       ? 'https://horizon.stellar.org'
       : 'https://horizon-testnet.stellar.org')
 
   // ── Soroban RPC ───────────────────────────────────────────────────────────
   const rpcUrl =
-    process.env[`RPC_URL_${suffix}`] ||
-    (network === 'testnet' ? process.env.RPC_URL : undefined) ||
+    getEnvironmentValue(`RPC_URL_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().RPC_URL : undefined) ||
     (network === 'mainnet'
       ? 'https://mainnet.sorobanrpc.com'
       : 'https://soroban-testnet.stellar.org')
 
   // ── Network passphrase ────────────────────────────────────────────────────
   const passphrase =
-    process.env[`NETWORK_PASSPHRASE_${suffix}`] ||
-    (network === 'testnet' ? process.env.NETWORK_PASSPHRASE : undefined) ||
+    getEnvironmentValue(`NETWORK_PASSPHRASE_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().NETWORK_PASSPHRASE : undefined) ||
     (network === 'mainnet' ? Networks.PUBLIC : Networks.TESTNET)
 
   // ── Soroswap factory ──────────────────────────────────────────────────────
   const soroswapFactory =
-    process.env[`SOROSWAP_FACTORY_ADDRESS_${suffix}`] ||
-    process.env.SOROSWAP_FACTORY_ADDRESS ||
+    getEnvironmentValue(`SOROSWAP_FACTORY_ADDRESS_${suffix}`) ||
+    getEnvironment().SOROSWAP_FACTORY_ADDRESS ||
     (network === 'mainnet'
       ? 'CA4HEQTL2WPEUYKYKCDOHCDNIV4QHNJ7EL4J4NQ6VADP7SYHVRYZ7AW2'
       : 'CDP3HMUH6SMS3S7NPGNDJLULCOXXEPSHY4JKUKMBNQMATHDHWXRRJTBY')
@@ -347,17 +348,17 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // Soroswap token-list is a single canonical list covering both networks by
   // default, but can be overridden per network (e.g. a testnet-specific list).
   const soroswapTokenListUrl =
-    process.env[`SOROSWAP_TOKEN_LIST_URL_${suffix}`] ||
-    process.env.SOROSWAP_TOKEN_LIST_URL ||
+    getEnvironmentValue(`SOROSWAP_TOKEN_LIST_URL_${suffix}`) ||
+    getEnvironment().SOROSWAP_TOKEN_LIST_URL ||
     'https://raw.githubusercontent.com/soroswap/token-list/main/tokenList.json'
 
   const soroswapEnabled =
-    (process.env[`SOROSWAP_ENABLED_${suffix}`] ?? 'true').toLowerCase() !== 'false' &&
+    (getEnvironmentValue(`SOROSWAP_ENABLED_${suffix}`) ?? 'true').toLowerCase() !== 'false' &&
     isUsableContractId(soroswapFactory, `SOROSWAP_FACTORY_ADDRESS_${suffix}`)
 
   const soroswapPollMs = parseInt(
-    process.env[`SOROSWAP_POLL_INTERVAL_MS_${suffix}`] ||
-    process.env.SOROSWAP_POLL_INTERVAL_MS ||
+    getEnvironmentValue(`SOROSWAP_POLL_INTERVAL_MS_${suffix}`) ||
+    getEnvironment().SOROSWAP_POLL_INTERVAL_MS ||
     '60000',
     10
   )
@@ -366,12 +367,12 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // Aquarius only runs on Stellar classic mainnet today — there is no public
   // testnet deployment, so it is disabled there by default.
   const aquariusApiUrl =
-    process.env[`AQUARIUS_API_URL_${suffix}`] ||
-    process.env.AQUARIUS_API_URL ||
+    getEnvironmentValue(`AQUARIUS_API_URL_${suffix}`) ||
+    getEnvironment().AQUARIUS_API_URL ||
     'https://amm.aquarius.network/api/v1/pools/'
 
   const aquariusEnabled =
-    (process.env[`AQUARIUS_ENABLED_${suffix}`] ?? (network === 'mainnet' ? 'true' : 'false')).toLowerCase() !== 'false'
+    (getEnvironmentValue(`AQUARIUS_ENABLED_${suffix}`) ?? (network === 'mainnet' ? 'true' : 'false')).toLowerCase() !== 'false'
 
   // ── DeFindex vault factory ────────────────────────────────────────────────
   // DeFindex vaults are enumerable from the factory contract. The factory ids
@@ -380,19 +381,19 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // and public/testnet.contracts.json). Testnet redeploys often, so override
   // with DEFINDEX_FACTORY_ADDRESS_TESTNET when the published id changes.
   const defindexFactory =
-    process.env[`DEFINDEX_FACTORY_ADDRESS_${suffix}`] ||
-    process.env.DEFINDEX_FACTORY_ADDRESS ||
+    getEnvironmentValue(`DEFINDEX_FACTORY_ADDRESS_${suffix}`) ||
+    getEnvironment().DEFINDEX_FACTORY_ADDRESS ||
     (network === 'mainnet'
       ? 'CDKFHFJIET3A73A2YN4KV7NSV32S6YGQMUFH3DNJXLBWL4SKEGVRNFKI'
       : 'CDSCWE4GLNBYYTES2OCYDFQA2LLY4RBIAX6ZI32VSUXD7GO6HRPO4A32')
 
   const defindexEnabled =
-    (process.env[`DEFINDEX_ENABLED_${suffix}`] ?? 'true').toLowerCase() !== 'false' &&
+    (getEnvironmentValue(`DEFINDEX_ENABLED_${suffix}`) ?? 'true').toLowerCase() !== 'false' &&
     isUsableContractId(defindexFactory, `DEFINDEX_FACTORY_ADDRESS_${suffix}`)
 
   const defindexPollMs = parseInt(
-    process.env[`DEFINDEX_POLL_INTERVAL_MS_${suffix}`] ||
-    process.env.DEFINDEX_POLL_INTERVAL_MS ||
+    getEnvironmentValue(`DEFINDEX_POLL_INTERVAL_MS_${suffix}`) ||
+    getEnvironment().DEFINDEX_POLL_INTERVAL_MS ||
     '60000',
     10
   )
@@ -409,25 +410,25 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // names it here. An id that is empty or malformed leaves the venue disabled
   // on that network rather than pointing the ingester at something invented.
   const phoenixFactory =
-    process.env[`PHOENIX_FACTORY_ADDRESS_${suffix}`] ||
-    (network === 'testnet' ? process.env.PHOENIX_FACTORY_ADDRESS : undefined) ||
+    getEnvironmentValue(`PHOENIX_FACTORY_ADDRESS_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().PHOENIX_FACTORY_ADDRESS : undefined) ||
     (network === 'mainnet'
       ? 'CB4SVAWJA6TSRNOJZ7W2AWFW46D5VR4ZMFZKDIKXEINZCZEGZCJZCKMI'
       : '')
 
   const phoenixEnabled =
-    (process.env[`PHOENIX_ENABLED_${suffix}`] ?? 'true').toLowerCase() !== 'false' &&
+    (getEnvironmentValue(`PHOENIX_ENABLED_${suffix}`) ?? 'true').toLowerCase() !== 'false' &&
     isUsableContractId(phoenixFactory, `PHOENIX_FACTORY_ADDRESS_${suffix}`)
 
   const phoenixPollMs = parseInt(
-    process.env.PHOENIX_POLL_INTERVAL_MS || '60000',
+    getEnvironment().PHOENIX_POLL_INTERVAL_MS || '60000',
     10
   )
 
   // Pool enumeration is one RPC read of the whole factory, so it is reused
   // across pairs and cycles instead of being paid for on every price poll.
   const phoenixPoolCacheTtlMs = parseInt(
-    process.env.PHOENIX_POOL_CACHE_TTL_MS || '600000',
+    getEnvironment().PHOENIX_POOL_CACHE_TTL_MS || '600000',
     10
   )
 
@@ -437,12 +438,12 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // Reflector's published deployments. Set REFLECTOR_CONTRACT_ID_<NETWORK> to
   // the oracle contract listed at https://reflector.network to enable it.
   const reflectorContractId =
-    process.env[`REFLECTOR_CONTRACT_ID_${suffix}`] ||
-    process.env.REFLECTOR_CONTRACT_ID ||
+    getEnvironmentValue(`REFLECTOR_CONTRACT_ID_${suffix}`) ||
+    getEnvironment().REFLECTOR_CONTRACT_ID ||
     ''
 
   const oracleEnabled =
-    (process.env[`REFLECTOR_ENABLED_${suffix}`] ?? 'true').toLowerCase() !== 'false' &&
+    (getEnvironmentValue(`REFLECTOR_ENABLED_${suffix}`) ?? 'true').toLowerCase() !== 'false' &&
     isUsableContractId(reflectorContractId, `REFLECTOR_CONTRACT_ID_${suffix}`)
 
   // ── Coinbase Exchange (CEX reference price) ───────────────────────────────
@@ -450,7 +451,7 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // outside exchange, which an existing deployment never asked for. Only an
   // explicit "true" enables it, so an empty value or a typo leaves it off.
   const coinbaseEnabled =
-    (process.env[`COINBASE_ENABLED_${suffix}`] ?? '').trim().toLowerCase() === 'true'
+    (getEnvironmentValue(`COINBASE_ENABLED_${suffix}`) ?? '').trim().toLowerCase() === 'true'
 
   // ── Blend lending protocol ────────────────────────────────────────────────
   // The v1/v2 labels below are for readers only. The ingester reads each
@@ -471,13 +472,13 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   const TESTNET_BLEND_BACKSTOP = 'CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA'
 
   const blendBackstop =
-    process.env[`BLEND_BACKSTOP_${suffix}`] ||
-    (network === 'testnet' ? process.env.BLEND_BACKSTOP : undefined) ||
+    getEnvironmentValue(`BLEND_BACKSTOP_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().BLEND_BACKSTOP : undefined) ||
     (network === 'mainnet' ? MAINNET_BLEND_BACKSTOP : TESTNET_BLEND_BACKSTOP)
 
   const rawBlendPools =
-    process.env[`BLEND_POOLS_${suffix}`] ||
-    (network === 'testnet' ? process.env.BLEND_POOLS : undefined)
+    getEnvironmentValue(`BLEND_POOLS_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().BLEND_POOLS : undefined)
 
   const parsedBlendPools: string[] = rawBlendPools
     ? rawBlendPools
@@ -487,13 +488,13 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
     : (network === 'mainnet' ? MAINNET_BLEND_POOLS : TESTNET_BLEND_POOLS)
 
   const blendEnabled =
-    (process.env[`BLEND_ENABLED_${suffix}`] ?? (network === 'testnet' ? (process.env.BLEND_ENABLED ?? 'true') : 'true')).toLowerCase() !== 'false' &&
+    (getEnvironmentValue(`BLEND_ENABLED_${suffix}`) ?? (network === 'testnet' ? (getEnvironment().BLEND_ENABLED ?? 'true') : 'true')).toLowerCase() !== 'false' &&
     parsedBlendPools.length > 0 &&
     isUsableContractId(blendBackstop, `BLEND_BACKSTOP_${suffix}`)
 
   const blendPollMs = parseInt(
-    process.env[`BLEND_POLL_INTERVAL_MS_${suffix}`] ||
-    process.env.BLEND_POLL_INTERVAL_MS ||
+    getEnvironmentValue(`BLEND_POLL_INTERVAL_MS_${suffix}`) ||
+    getEnvironment().BLEND_POLL_INTERVAL_MS ||
     '60000',
     10
   )
@@ -504,24 +505,24 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // somebody else's contract — or nowhere. `isUsableContractId` rejects a
   // malformed id the same way every other contract address in this file does.
   const sep40ContractId =
-    process.env[`SEP40_CONTRACT_ID_${suffix}`] ||
-    process.env.SEP40_CONTRACT_ID ||
+    getEnvironmentValue(`SEP40_CONTRACT_ID_${suffix}`) ||
+    getEnvironment().SEP40_CONTRACT_ID ||
     ''
 
   const sep40SecretKey =
-    process.env[`SEP40_PUBLISHER_SECRET_KEY_${suffix}`] ||
-    (network === 'testnet' ? process.env.SEP40_PUBLISHER_SECRET_KEY : undefined)
+    getEnvironmentValue(`SEP40_PUBLISHER_SECRET_KEY_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().SEP40_PUBLISHER_SECRET_KEY : undefined)
 
   // A key with no contract, or a contract with no key, is an incomplete
   // deployment rather than a mistake worth crashing on — publication stays off
   // and says so.
   const publisherEnabled =
-    (process.env[`SEP40_ENABLED_${suffix}`] ?? 'false').toLowerCase() !== 'false' &&
+    (getEnvironmentValue(`SEP40_ENABLED_${suffix}`) ?? 'false').toLowerCase() !== 'false' &&
     isUsableContractId(sep40ContractId, `SEP40_CONTRACT_ID_${suffix}`) &&
     Boolean(sep40SecretKey)
 
   if (
-    (process.env[`SEP40_ENABLED_${suffix}`] ?? '').toLowerCase() === 'true' &&
+    (getEnvironmentValue(`SEP40_ENABLED_${suffix}`) ?? '').toLowerCase() === 'true' &&
     !publisherEnabled
   ) {
     log.warn(
@@ -539,8 +540,8 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // than by asset code — Horizon lists many unrelated assets also called USDC,
   // and picking the wrong one would quote a price no one trades at.
   const rawPairs =
-    process.env[`WATCHED_PAIRS_${suffix}`] ||
-    (network === 'testnet' ? process.env.WATCHED_PAIRS : undefined) ||
+    getEnvironmentValue(`WATCHED_PAIRS_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().WATCHED_PAIRS : undefined) ||
     (network === 'mainnet' ? MAINNET_DEFAULT_PAIRS : '')
 
   // ── Pegged assets ─────────────────────────────────────────────────────────
@@ -552,33 +553,33 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   const defaultPegged =
     network === 'mainnet' ? MAINNET_DEFAULT_PEGGED : TESTNET_DEFAULT_PEGGED
   const rawPegged =
-    process.env[`PEGGED_ASSETS_${suffix}`] ??
-    process.env.PEGGED_ASSETS ??
+    getEnvironmentValue(`PEGGED_ASSETS_${suffix}`) ??
+    getEnvironment().PEGGED_ASSETS ??
     defaultPegged
 
   // ── Multi-hop Routing ───────────────────────────────────────────────────
   const maxHopsRaw =
-    process.env[`ROUTING_MAX_HOPS_${suffix}`] ||
-    (network === 'testnet' ? process.env.ROUTING_MAX_HOPS : undefined) ||
+    getEnvironmentValue(`ROUTING_MAX_HOPS_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().ROUTING_MAX_HOPS : undefined) ||
     '3'
   const maxHops = Math.max(1, parseInt(maxHopsRaw, 10) || 3)
 
   const defaultIntermediates =
     network === 'mainnet' ? MAINNET_DEFAULT_INTERMEDIATES : TESTNET_DEFAULT_INTERMEDIATES
   const rawIntermediates =
-    process.env[`ROUTING_INTERMEDIATES_${suffix}`] ||
-    (network === 'testnet' ? process.env.ROUTING_INTERMEDIATES : undefined) ||
+    getEnvironmentValue(`ROUTING_INTERMEDIATES_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().ROUTING_INTERMEDIATES : undefined) ||
     defaultIntermediates
   const intermediates = parseIntermediateAssets(rawIntermediates)
 
   // ── Facilitator ───────────────────────────────────────────────────────────
   const facilitatorSecretKey =
-    process.env[`FACILITATOR_SECRET_KEY_${suffix}`] ||
-    (network === 'testnet' ? process.env.FACILITATOR_SECRET_KEY : undefined)
+    getEnvironmentValue(`FACILITATOR_SECRET_KEY_${suffix}`) ||
+    (network === 'testnet' ? getEnvironment().FACILITATOR_SECRET_KEY : undefined)
 
   const facilitatorFeeStroops = parseInt(
-    process.env[`FACILITATOR_FEE_STROOPS_${suffix}`] ||
-    process.env.FACILITATOR_FEE_STROOPS ||
+    getEnvironmentValue(`FACILITATOR_FEE_STROOPS_${suffix}`) ||
+    getEnvironment().FACILITATOR_FEE_STROOPS ||
     '50000',
     10
   )
@@ -649,9 +650,11 @@ function parsePairThresholds(raw: string | undefined): Record<string, number> {
 
 const globalConfig = {
   db: {
-    url: process.env.DATABASE_URL ?? 'postgresql://lens:lens@localhost:5432/lens',
-    connectionLimit: parseInt(process.env.DB_POOL_SIZE ?? '10', 10),
-    poolTimeoutMs: parseInt(process.env.DB_POOL_TIMEOUT_MS ?? '5000', 10),
+    // The service refuses to start in production without DATABASE_URL (see
+    // checkEnvironment in src/environment.ts), so this default is for local use.
+    url: getEnvironment().DATABASE_URL ?? 'postgresql://lens:lens@localhost:5432/lens',
+    connectionLimit: parseInt(getEnvironment().DB_POOL_SIZE ?? '10', 10),
+    poolTimeoutMs: parseInt(getEnvironment().DB_POOL_TIMEOUT_MS ?? '5000', 10),
     /**
      * Server-side time limits for the raw `pgPool` connections (see src/db.ts).
      * Without them one slow query holds a pooled connection for as long as it
@@ -668,30 +671,30 @@ const globalConfig = {
      * 0, "off" or "false" turns a limit off. An unparsable value falls back to
      * the default rather than failing start-up.
      */
-    statementTimeoutMs: dbTimeoutMs(process.env.DB_STATEMENT_TIMEOUT_MS, 30_000),
-    idleInTransactionTimeoutMs: dbTimeoutMs(process.env.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS, 60_000),
-    longRunningStatementTimeoutMs: dbTimeoutMs(process.env.DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS, 0),
+    statementTimeoutMs: dbTimeoutMs(getEnvironment().DB_STATEMENT_TIMEOUT_MS, 30_000),
+    idleInTransactionTimeoutMs: dbTimeoutMs(getEnvironment().DB_IDLE_IN_TRANSACTION_TIMEOUT_MS, 60_000),
+    longRunningStatementTimeoutMs: dbTimeoutMs(getEnvironment().DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS, 0),
   },
   redis: {
-    url: process.env.REDIS_URL ?? 'redis://localhost:6379',
+    url: getEnvironment().REDIS_URL ?? 'redis://localhost:6379',
   },
   api: {
-    port: parseInt(process.env.PORT ?? '3002', 10),
-    host: process.env.HOST ?? '0.0.0.0',
+    port: parseInt(getEnvironment().PORT ?? '3002', 10),
+    host: getEnvironment().HOST ?? '0.0.0.0',
   },
   indexer: {
-    pollIntervalMs: parseInt(process.env.POLL_INTERVAL_MS ?? '5000', 10),
-    sdexPageSize: parseInt(process.env.SDEX_PAGE_SIZE ?? '200', 10),
-    ammPageSize: parseInt(process.env.AMM_PAGE_SIZE ?? '200', 10),
-    initialLookbackHours: parseInt(process.env.INGEST_INITIAL_LOOKBACK_HOURS ?? '0', 10),
+    pollIntervalMs: parseInt(getEnvironment().POLL_INTERVAL_MS ?? '5000', 10),
+    sdexPageSize: parseInt(getEnvironment().SDEX_PAGE_SIZE ?? '200', 10),
+    ammPageSize: parseInt(getEnvironment().AMM_PAGE_SIZE ?? '200', 10),
+    initialLookbackHours: parseInt(getEnvironment().INGEST_INITIAL_LOOKBACK_HOURS ?? '0', 10),
     get plausibilityThreshold(): number {
-      return parseFloat(process.env.INGEST_PLAUSIBILITY_THRESHOLD ?? '0.20')
+      return parseFloat(getEnvironment().INGEST_PLAUSIBILITY_THRESHOLD ?? '0.20')
     },
     get plausibilityWindowMinutes(): number {
-      return parseInt(process.env.INGEST_PLAUSIBILITY_WINDOW_MINUTES ?? '60', 10)
+      return parseInt(getEnvironment().INGEST_PLAUSIBILITY_WINDOW_MINUTES ?? '60', 10)
     },
     get plausibilityMinSamples(): number {
-      return parseInt(process.env.INGEST_PLAUSIBILITY_MIN_SAMPLES ?? '1', 10)
+      return parseInt(getEnvironment().INGEST_PLAUSIBILITY_MIN_SAMPLES ?? '1', 10)
     },
   },
   /**
@@ -717,75 +720,75 @@ const globalConfig = {
    *                        it", a price a contract settles against cannot.
    */
   publisher: {
-    deviationPct: positiveNumber(process.env.SEP40_DEVIATION_PCT, 0.5),
-    maxIntervalMs: positiveNumber(process.env.SEP40_MAX_INTERVAL_MS, 15 * 60 * 1000),
-    minWriteIntervalMs: positiveNumber(process.env.SEP40_MIN_WRITE_INTERVAL_MS, 60 * 1000),
-    maxAgeSeconds: positiveNumber(process.env.SEP40_MAX_AGE_SECONDS, 120),
-    pollIntervalMs: positiveNumber(process.env.SEP40_POLL_INTERVAL_MS, 30 * 1000),
+    deviationPct: positiveNumber(getEnvironment().SEP40_DEVIATION_PCT, 0.5),
+    maxIntervalMs: positiveNumber(getEnvironment().SEP40_MAX_INTERVAL_MS, 15 * 60 * 1000),
+    minWriteIntervalMs: positiveNumber(getEnvironment().SEP40_MIN_WRITE_INTERVAL_MS, 60 * 1000),
+    maxAgeSeconds: positiveNumber(getEnvironment().SEP40_MAX_AGE_SECONDS, 120),
+    pollIntervalMs: positiveNumber(getEnvironment().SEP40_POLL_INTERVAL_MS, 30 * 1000),
   },
   cache: {
-    priceTtl: parseInt(process.env.PRICE_CACHE_TTL ?? '10', 10),
+    priceTtl: parseInt(getEnvironment().PRICE_CACHE_TTL ?? '10', 10),
     // How long a network's GET /snapshot response is served from Redis before
     // it is recomputed from Postgres. Deliberately short: the endpoint is a
     // cheap, pollable summary, so a slightly stale copy is preferable to a
     // per-request scan, but callers must never be shown a minutes-old market.
-    snapshotTtl: parseInt(process.env.SNAPSHOT_CACHE_TTL ?? '15', 10),
+    snapshotTtl: parseInt(getEnvironment().SNAPSHOT_CACHE_TTL ?? '15', 10),
     // TVL recomputation is expensive (multiple table scans + aggregation), so
     // cache it briefly. Aligned with the REST /tvl Cache-Control max-age of
     // 120s, but no longer than that: TVL moves as pools and prices move.
-    tvlTtl: parseInt(process.env.TVL_CACHE_TTL ?? '120', 10),
+    tvlTtl: parseInt(getEnvironment().TVL_CACHE_TTL ?? '120', 10),
     // Issue #495: how long an API-key lookup (positive OR negative) is held in
     // the in-process auth cache before it must be re-read from Postgres. This
     // is the worst-case window in which a key revoked on ANOTHER instance can
     // still authenticate here — on the instance that handles the revoke,
     // invalidation is immediate. Expiry is re-checked on every cache hit, so
     // this TTL never extends a key past its own `expiresAt`. Keep it short.
-    apiKeyTtl: parseInt(process.env.API_KEY_CACHE_TTL ?? '30', 10),
+    apiKeyTtl: parseInt(getEnvironment().API_KEY_CACHE_TTL ?? '30', 10),
     // How long asset metadata and its verification status are cached. Far
     // longer than the price TTLs above on purpose: an issuer's home domain and
     // toml do not move minute to minute, and re-fetching them per request would
     // put a network round trip in front of every asset lookup.
-    assetTtl: parseInt(process.env.ASSET_CACHE_TTL ?? '3600', 10),
+    assetTtl: parseInt(getEnvironment().ASSET_CACHE_TTL ?? '3600', 10),
     // Failed verification lookups are retried after this short cache window.
-    assetFailureTtl: positiveNumber(process.env.ASSET_FAILURE_CACHE_TTL, 60),
+    assetFailureTtl: positiveNumber(getEnvironment().ASSET_FAILURE_CACHE_TTL, 60),
   },
   plausibility: {
-    minPrice: parseFloat(process.env.PRICE_MIN_PLAUSIBLE ?? '0.0000000001'),
-    maxPrice: parseFloat(process.env.PRICE_MAX_PLAUSIBLE ?? '10000000000'),
+    minPrice: parseFloat(getEnvironment().PRICE_MIN_PLAUSIBLE ?? '0.0000000001'),
+    maxPrice: parseFloat(getEnvironment().PRICE_MAX_PLAUSIBLE ?? '10000000000'),
   },
   pricing: {
     staleThresholdSeconds: parseInt(
-      process.env.PRICE_STALE_THRESHOLD_SECONDS ?? process.env.STALENESS_BOUND_SECONDS ?? '300',
+      getEnvironment().PRICE_STALE_THRESHOLD_SECONDS ?? getEnvironment().STALENESS_BOUND_SECONDS ?? '300',
       10
     ),
   },
   premium: {
     get stalenessSeconds() {
-      return parseInt(process.env.PREMIUM_STALENESS_SECONDS ?? '60', 10)
+      return parseInt(getEnvironment().PREMIUM_STALENESS_SECONDS ?? '60', 10)
     },
   },
   http: {
-    timeoutMs: parseInt(process.env.HTTP_TIMEOUT_MS ?? '10000', 10),
+    timeoutMs: parseInt(getEnvironment().HTTP_TIMEOUT_MS ?? '10000', 10),
   },
   reconciliation: {
-    intervalMs: parseInt(process.env.RECONCILIATION_INTERVAL_MS ?? '60000', 10),
-    freshnessWindowSeconds: parseInt(process.env.RECONCILIATION_FRESHNESS_SECONDS ?? '300', 10),
-    thresholdPct: parseFloat(process.env.RECONCILIATION_THRESHOLD_PCT ?? '2.0'),
-    cooldownSeconds: parseInt(process.env.RECONCILIATION_ALERT_COOLDOWN_SECONDS ?? '300', 10),
-    pairThresholds: parsePairThresholds(process.env.RECONCILIATION_PAIR_THRESHOLDS),
+    intervalMs: parseInt(getEnvironment().RECONCILIATION_INTERVAL_MS ?? '60000', 10),
+    freshnessWindowSeconds: parseInt(getEnvironment().RECONCILIATION_FRESHNESS_SECONDS ?? '300', 10),
+    thresholdPct: parseFloat(getEnvironment().RECONCILIATION_THRESHOLD_PCT ?? '2.0'),
+    cooldownSeconds: parseInt(getEnvironment().RECONCILIATION_ALERT_COOLDOWN_SECONDS ?? '300', 10),
+    pairThresholds: parsePairThresholds(getEnvironment().RECONCILIATION_PAIR_THRESHOLDS),
   },
   alerts: {
     // #775: threshold webhooks are evaluated against the pair's aggregate
     // price — the same value GET /price serves — on a short timer, never
     // against a single venue's tick and never inline with ingestion. See
     // docs/cookbook/alert-bot.md for the rule the three settings implement.
-    evaluationIntervalMs: parseInt(process.env.ALERT_EVALUATION_INTERVAL_MS ?? '15000', 10),
-    deadBandBps: parseInt(process.env.ALERT_DEAD_BAND_BPS ?? '10', 10),
-    cooldownSeconds: parseInt(process.env.ALERT_COOLDOWN_SECONDS ?? '300', 10),
+    evaluationIntervalMs: parseInt(getEnvironment().ALERT_EVALUATION_INTERVAL_MS ?? '15000', 10),
+    deadBandBps: parseInt(getEnvironment().ALERT_DEAD_BAND_BPS ?? '10', 10),
+    cooldownSeconds: parseInt(getEnvironment().ALERT_COOLDOWN_SECONDS ?? '300', 10),
   },
   ws: {
-    pingIntervalMs: parseInt(process.env.WS_PING_INTERVAL_MS ?? '30000', 10),
-    maxMissedPings: parseInt(process.env.WS_MAX_MISSED_PINGS ?? '2', 10),
+    pingIntervalMs: parseInt(getEnvironment().WS_PING_INTERVAL_MS ?? '30000', 10),
+    maxMissedPings: parseInt(getEnvironment().WS_MAX_MISSED_PINGS ?? '2', 10),
   },
   outbound: {
     // One operator-maintained list for every outbound fetch the app makes to a
@@ -793,18 +796,18 @@ const globalConfig = {
     // Empty = "any public host"; a non-empty list narrows reach to these
     // hostnames. It never re-opens a private/link-local/metadata address — that
     // block is unconditional (see net/ssrf.ts).
-    allowedHosts: parseAllowedHosts(process.env.OUTBOUND_ALLOWED_HOSTS ?? ''),
+    allowedHosts: parseAllowedHosts(getEnvironment().OUTBOUND_ALLOWED_HOSTS ?? ''),
   },
   mcp: {
     // Tool results land directly in an agent's context window, so both the body
     // read from a node and the text handed back are capped (#416).
-    maxResultBytes: clampInt(process.env.MCP_MAX_RESULT_BYTES, 16_384, 1_024, 1_048_576),
-    maxUpstreamBytes: clampInt(process.env.MCP_MAX_UPSTREAM_BYTES, 262_144, 4_096, 8_388_608),
+    maxResultBytes: clampInt(getEnvironment().MCP_MAX_RESULT_BYTES, 16_384, 1_024, 1_048_576),
+    maxUpstreamBytes: clampInt(getEnvironment().MCP_MAX_UPSTREAM_BYTES, 262_144, 4_096, 8_388_608),
     // Page size for collection results, mirroring the /discovery limits: a
     // request without an explicit limit gets this many items, and an over-large
     // ask is clamped rather than honoured.
-    defaultPageLimit: clampInt(process.env.MCP_DEFAULT_PAGE_LIMIT, 50, 1, 200),
-    maxPageLimit: clampInt(process.env.MCP_MAX_PAGE_LIMIT, 200, 1, 1000),
+    defaultPageLimit: clampInt(getEnvironment().MCP_DEFAULT_PAGE_LIMIT, 50, 1, 200),
+    maxPageLimit: clampInt(getEnvironment().MCP_MAX_PAGE_LIMIT, 200, 1, 1000),
   },
 } as const
 
@@ -843,7 +846,7 @@ export function getNetworkConfig(network: NetworkName): NetworkConfig {
  * Falls back to `'testnet'` when unset so local dev always works.
  */
 export const activeNetwork: NetworkName =
-  (process.env.STELLAR_NETWORK?.toLowerCase() as NetworkName | undefined) === 'mainnet'
+  (getEnvironment().STELLAR_NETWORK?.toLowerCase() as NetworkName | undefined) === 'mainnet'
     ? 'mainnet'
     : 'testnet'
 

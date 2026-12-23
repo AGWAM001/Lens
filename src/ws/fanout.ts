@@ -6,6 +6,7 @@ import { Gauge, Counter } from 'prom-client'
 import { register } from '../metrics'
 import { createLogger } from '../logger'
 import { resolveBackpressureLimits, CLOSE_CODE_SLOW_CONSUMER } from './backpressure'
+import { getEnvironmentValue, type EnvironmentKey } from '../environment'
 
 const log = createLogger('ws:fanout')
 
@@ -69,8 +70,8 @@ interface RedisPriceEnvelope extends PricePublishedEvent {
   sourceInstanceId?: string
 }
 
-function envInt(name: string, fallback: number): number {
-  const raw = Number(process.env[name])
+function envInt(name: EnvironmentKey, fallback: number): number {
+  const raw = Number(getEnvironmentValue(name))
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback
 }
 

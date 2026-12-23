@@ -14,6 +14,7 @@ import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
 import { PRICE_POINTS_RETENTION_DAYS } from '../partitioning/pricePoints'
+import { getEnvironment } from '../environment'
 
 export { PRICE_POINTS_RETENTION_DAYS }
 
@@ -48,10 +49,10 @@ const QUEUE_NAME = `${activeNetwork}:price-points-retention`
  * worker (and its in-process fallback) only when this is exactly `true`.
  */
 export const PRICE_POINTS_RETENTION_ENABLED =
-  process.env.PRICE_POINTS_RETENTION_ENABLED === 'true'
+  getEnvironment().PRICE_POINTS_RETENTION_ENABLED === 'true'
 
 /** Maximum rows removed by one database statement during a retention run. */
-export const PRICE_POINTS_PRUNE_BATCH_SIZE = Number(process.env.PRICE_POINTS_PRUNE_BATCH_SIZE ?? 1_000)
+export const PRICE_POINTS_PRUNE_BATCH_SIZE = Number(getEnvironment().PRICE_POINTS_PRUNE_BATCH_SIZE ?? 1_000)
 
 /** Default pause in milliseconds between deletion batches to yield database locks. */
 export const DEFAULT_PRUNE_PAUSE_MS = 50
@@ -71,7 +72,7 @@ export interface PricePointsPruneResult {
 }
 
 function redisConnection() {
-  const url = process.env.REDIS_URL
+  const url = getEnvironment().REDIS_URL
   if (url) return { url }
   return { host: 'localhost', port: 6379 }
 }

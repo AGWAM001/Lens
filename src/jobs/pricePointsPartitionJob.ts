@@ -17,6 +17,7 @@ export { PRICE_POINTS_RETENTION_DAYS }
 import { createLogger } from '../logger'
 import { runJob } from './jobMetrics'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:price-points-partition')
 
@@ -25,11 +26,12 @@ const QUEUE_NAME = `${activeNetwork}:price-points-partition`
 // PRICE_POINTS_RETENTION_DAYS is parsed and validated once, in
 // src/partitioning/pricePoints.ts, and shared with the retention job (#754).
 
-export const PRICE_POINTS_PRECREATE_DAYS = process.env.PRICE_POINTS_PRECREATE_DAYS
-  ? parseInt(process.env.PRICE_POINTS_PRECREATE_DAYS, 10)
+const precreateDaysRaw = getEnvironment().PRICE_POINTS_PRECREATE_DAYS
+export const PRICE_POINTS_PRECREATE_DAYS = precreateDaysRaw
+  ? parseInt(precreateDaysRaw, 10)
   : DEFAULT_PRECREATE_DAYS
 
-export const PRICE_POINTS_DROP_EXPIRED = process.env.PRICE_POINTS_DROP_EXPIRED === 'true'
+export const PRICE_POINTS_DROP_EXPIRED = getEnvironment().PRICE_POINTS_DROP_EXPIRED === 'true'
 
 /**
  * How long startup waits for today's partition before starting ingesters.
@@ -41,7 +43,7 @@ export const PRICE_POINTS_DROP_EXPIRED = process.env.PRICE_POINTS_DROP_EXPIRED =
 export const BOOT_PARTITION_TIMEOUT_MS = 10_000
 
 function redisConnection() {
-  const url = process.env.REDIS_URL
+  const url = getEnvironment().REDIS_URL
   if (url) return { url }
   return { host: 'localhost', port: 6379 }
 }

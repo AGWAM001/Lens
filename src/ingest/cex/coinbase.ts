@@ -37,6 +37,7 @@ import {
   toDecimalString,
   type ExactDecimal,
 } from './decimal'
+import { getEnvironment } from '../../environment'
 
 const log = createLogger('ingest:cex:coinbase')
 
@@ -238,7 +239,7 @@ export class CoinbaseAdapter implements CexAdapter {
 
   constructor(options: CoinbaseAdapterOptions = {}) {
     this.baseUrl =
-      options.baseUrl ?? process.env.COINBASE_EXCHANGE_BASE_URL ?? COINBASE_DEFAULT_BASE_URL
+      options.baseUrl ?? getEnvironment().COINBASE_EXCHANGE_BASE_URL ?? COINBASE_DEFAULT_BASE_URL
     this.maxRetries = options.maxRetries ?? 3
     this.initialBackoffMs = options.initialBackoffMs ?? 500
     this.maxBackoffMs = options.maxBackoffMs ?? 60_000

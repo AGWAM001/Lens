@@ -119,11 +119,12 @@ describe('lens://venues (#686)', () => {
     for (const line of [...resourceImports, ...descriptionImports]) {
       expect(line).not.toMatch(/from '.*(db|prisma|pg)/)
     }
-    // The descriptions may read config and types only; anything else risks
+    // The descriptions may read config, the environment and types only; anything else risks
     // pulling an adapter (and with it the database) into the resource.
     expect(descriptionImports).toEqual([
       "import { getNetworkConfig, type NetworkName } from '../../config'",
       "import type { VenueKind } from './types'",
+      "import { getEnvironmentValue, type EnvironmentKey } from '../../environment'",
     ])
   })
 

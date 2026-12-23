@@ -20,6 +20,7 @@ import { config, type NetworkName } from './config'
 import { setBackfillDatabaseHandles } from './backfill/handles'
 import { createLogger } from './logger'
 import { partitionPricePointsByPlausibility } from './ingest/plausibility'
+import { getEnvironment } from './environment'
 
 const log = createLogger('db')
 
@@ -75,9 +76,9 @@ const configuredDbUrl = buildDatabaseUrl(
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient }
 export const prisma = globalForPrisma.prisma ?? new PrismaClient({
   datasourceUrl: configuredDbUrl,
-  log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+  log: getEnvironment().NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
 })
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma
+if (getEnvironment().NODE_ENV !== 'production') globalForPrisma.prisma = prisma
 
 /**
  * ── Server-side time limits ───────────────────────────────────────────────────

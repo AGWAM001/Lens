@@ -7,12 +7,13 @@ import {
   type SelectionSetNode,
   type ValidationRule,
 } from 'graphql'
+import { getEnvironment } from '../environment'
 
 /** The deepest application selection in the current schema is three fields. */
 export const DEFAULT_MAX_GRAPHQL_QUERY_DEPTH = 3
 
 /** Reads the GraphQL selection-depth ceiling at server registration time. */
-export function getMaxGraphQLQueryDepth(env: NodeJS.ProcessEnv = process.env): number {
+export function getMaxGraphQLQueryDepth(env: Record<string, string | undefined> = getEnvironment()): number {
   const raw = env.GRAPHQL_MAX_QUERY_DEPTH
   if (raw === undefined) return DEFAULT_MAX_GRAPHQL_QUERY_DEPTH
 

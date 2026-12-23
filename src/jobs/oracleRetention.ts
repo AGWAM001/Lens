@@ -9,13 +9,14 @@ import { getEnabledNetworks } from '../network/enabledNetworks'
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
 import { RETENTION_JOB_INTERVAL_MS, scheduleRetentionJob } from './scheduleRetentionJob'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:oracle-retention')
 
 const QUEUE_NAME = `${activeNetwork}:oracle-retention`
 
 function redisConnection() {
-  const url = process.env.REDIS_URL
+  const url = getEnvironment().REDIS_URL
   if (url) return { url }
   return { host: 'localhost', port: 6379 }
 }
@@ -24,7 +25,7 @@ function redisConnection() {
 export const ORACLE_COMPARISON_RETENTION_DAYS = 30
 /** Maximum rows removed by one database statement during a retention run. */
 export const ORACLE_COMPARISON_PRUNE_BATCH_SIZE = Number(
-  process.env.ORACLE_COMPARISON_PRUNE_BATCH_SIZE ?? 1_000
+  getEnvironment().ORACLE_COMPARISON_PRUNE_BATCH_SIZE ?? 1_000
 )
 
 export interface OraclePruneProgress {

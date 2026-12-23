@@ -46,6 +46,7 @@ import { getDepth, getImpact } from '../pricing/depth'
 import { computeBook, parseBookQuery, BookInputError } from '../routes/book'
 import { formatPrice, formatVolume } from '../pricing/precision'
 import type { WatchedPair } from '../types'
+import { getEnvironment } from '../environment'
 
 const WINDOW_SECONDS: Record<string, number> = {
   ...HISTORY_INTERVAL_SECONDS,
@@ -804,7 +805,7 @@ const NoIntrospectionFieldsRule = (context: ValidationContext) => ({
  * can disable it for production deployments that require a private schema.
  */
 export function resolveGraphQLUiOptions(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Record<string, string | undefined> = getEnvironment(),
   overrides: GraphQLUiOptions = {},
 ): Required<GraphQLUiOptions> {
   const isProduction = (overrides.environment ?? env.NODE_ENV) === 'production'
@@ -1758,7 +1759,7 @@ export const resolvers = {
 
 export async function registerGraphQL(app: FastifyInstance, uiOptions: GraphQLUiOptions = {}) {
   const maxQueryDepth = getMaxGraphQLQueryDepth()
-  const { graphiqlEnabled, introspectionEnabled } = resolveGraphQLUiOptions(process.env, uiOptions)
+  const { graphiqlEnabled, introspectionEnabled } = resolveGraphQLUiOptions(getEnvironment(), uiOptions)
 
   await app.register(mercurius, {
     schema,

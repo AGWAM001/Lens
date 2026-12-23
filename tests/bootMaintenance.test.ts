@@ -162,6 +162,26 @@ beforeEach(() => {
   h.runPricePointsMaintenance.mockImplementation(never)
 })
 
+describe('the settings are checked first (#338)', () => {
+  it('does not start in production without DATABASE_URL, and names it', async () => {
+    process.env.NODE_ENV = 'production'
+    process.env.DATABASE_URL = ''
+
+    await expect(import('../src/index')).rejects.toThrow('DATABASE_URL is required in production')
+    expect(h.markBootComplete).not.toHaveBeenCalled()
+  })
+
+  it('starts with a bad value and warns about it by name only', async () => {
+    process.env.HTTP_TIMEOUT_MS = 'nonsense'
+
+    await import('../src/index')
+    await vi.waitFor(() => expect(h.markBootComplete).toHaveBeenCalled())
+    const warning = h.logger.warn.mock.calls.find(([context]) => context?.envVar === 'HTTP_TIMEOUT_MS')
+    expect(warning?.[1]).toMatch(/^HTTP_TIMEOUT_MS is not a number/)
+    expect(JSON.stringify(warning)).not.toContain('nonsense')
+  })
+})
+
 describe('boot maintenance is backgrounded', () => {
   it('does not let a prune that never settles delay the ingesters or readiness', async () => {
     await import('../src/index')

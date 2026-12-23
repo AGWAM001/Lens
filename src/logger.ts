@@ -13,17 +13,18 @@
  *   *_SECRET, *_TOKEN, *_PASSWORD) are scrubbed from every line before it is
  *   written, and request auth headers are redacted via pino's `redact`.
  *
- * `logger.ts` must not import `config.ts`: the config module imports this one,
- * so it reads `process.env` directly to avoid a cycle.
+ * `logger.ts` must not import `config.ts`: the config module imports this one.
+ * It reads its settings from `environment.ts`, which imports neither.
  */
 
 import pino, { type Logger, type DestinationStream } from 'pino'
+import { getEnvironment, rawEnvironment } from './environment'
 
 /** Default level when `LOG_LEVEL` is unset. */
 export const DEFAULT_LOG_LEVEL = 'info'
 
 /** True when logs should be rendered for humans rather than emitted as JSON. */
-export const prettyEnabled = process.env.NODE_ENV !== 'production'
+export const prettyEnabled = getEnvironment().NODE_ENV !== 'production'
 
 /**
  * Secret environment variables scrubbed out of serialized log lines. A name
@@ -45,7 +46,7 @@ const MIN_SECRET_LENGTH = 16
  * password embedded in a connection-string URL so that driver error messages
  * (which often echo only the credentials) are covered too.
  */
-export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
+export function secretValues(env: Readonly<Record<string, string | undefined>> = rawEnvironment()): string[] {
   const secrets = new Set<string>()
   for (const [name, value] of Object.entries(env)) {
     if (!value || value.length < MIN_SECRET_LENGTH) continue
@@ -68,7 +69,7 @@ export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
  * Replaces every secret value in `text` with `[redacted]`. Applied to the
  * fully-serialized line so secrets cannot slip through nested fields.
  */
-export function redactSecrets(text: string, env: NodeJS.ProcessEnv = process.env): string {
+export function redactSecrets(text: string, env: Readonly<Record<string, string | undefined>> = rawEnvironment()): string {
   let out = text
   for (const secret of secretValues(env)) {
     if (out.includes(secret)) out = out.split(secret).join('[redacted]')
@@ -164,7 +165,7 @@ export interface BuildLoggerOptions {
  * application code should use the shared `logger` / `createLogger` below.
  */
 export function buildLogger(opts: BuildLoggerOptions = {}): Logger {
-  const level = opts.level ?? process.env.LOG_LEVEL ?? DEFAULT_LOG_LEVEL
+  const level = opts.level ?? getEnvironment().LOG_LEVEL ?? DEFAULT_LOG_LEVEL
   const pretty = opts.pretty ?? prettyEnabled
   const destination = createDestination(pretty, opts.destination)
   return pino(loggerOptions(level), destination)
@@ -175,7 +176,7 @@ export function buildLogger(opts: BuildLoggerOptions = {}): Logger {
  * `level` is read from `LOG_LEVEL` when not given.
  */
 export function loggerOptions(
-  level: string = process.env.LOG_LEVEL ?? DEFAULT_LOG_LEVEL
+  level: string = getEnvironment().LOG_LEVEL ?? DEFAULT_LOG_LEVEL
 ): pino.LoggerOptions {
   return {
     level,

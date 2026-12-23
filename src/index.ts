@@ -1,13 +1,19 @@
 import 'dotenv/config'
-import Fastify from 'fastify'
+import { checkEnvironment, ensureDirectDatabaseUrl } from './environment'
+import { createLogger } from './logger'
 
-if (!process.env.DIRECT_DATABASE_URL && process.env.DATABASE_URL) {
-  process.env.DIRECT_DATABASE_URL = process.env.DATABASE_URL
-}
+const log = createLogger('startup')
+
+// Ahead of the other imports on purpose: several modules read their settings
+// while they load, and a few refuse a bad one there. Checked here, every warning
+// is out before the first of them can stop the start.
+checkEnvironment(log)
+ensureDirectDatabaseUrl()
+
+import Fastify from 'fastify'
 import { installProcessErrorHandlers } from './processErrorHandlers'
 import { config, getNetworkConfig, type NetworkName } from './config'
 import { getEnabledNetworks } from './network/enabledNetworks'
-import { createLogger } from './logger'
 import { redis } from './redis'
 import { connectAndReportTimeLimits, pgPool } from './db'
 import { assertSchemaValid } from './db/schemaVerify'
@@ -53,8 +59,6 @@ import { markHealthy, recordCrash } from './ingester/restart'
 import { markBootComplete } from './health'
 import { startSep40Publisher } from './publish/publisher'
 import { setRetentionPath } from './jobs/retentionStatus'
-
-const log = createLogger('startup')
 
 // The house logger, not a throwaway Fastify instance built only to borrow one:
 // buildLogger pipes every line through redactSecrets, and a fatal handler that

@@ -7,8 +7,9 @@ import { fanOutManager } from '../ws/fanout'
 import { getActivePairs } from '../pairsRegistry'
 import { v4 as uuid } from 'uuid'
 import { createInternalErrorBody, getCorrelationId, type ErrorCode } from '../errors'
+import { getEnvironment } from '../environment'
 
-const FACILITATOR_URL = process.env.X402_FACILITATOR_URL ?? 'https://x402.org/facilitator'
+const FACILITATOR_URL = getEnvironment().X402_FACILITATOR_URL ?? 'https://x402.org/facilitator'
 
 /** Per-connection limits so a client cannot grow server memory. */
 const MAX_PAIRS_PER_CONNECTION = 32

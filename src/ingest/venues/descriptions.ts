@@ -10,7 +10,7 @@
  *
  * So the facts both sides need - name, source, kind, and how "enabled" is
  * decided for a network - live here instead. This module imports only
- * `config` (itself database-free) and types, so the resource can read it, and
+ * `config` and `environment` (both database-free) and types, so the resource can read it, and
  * each adapter takes its `name` / `source` / `kind` / `isEnabled` from its
  * description here rather than restating them. Adding an adapter to
  * `registeredVenues` without a description here fails
@@ -23,6 +23,7 @@
 
 import { getNetworkConfig, type NetworkName } from '../../config'
 import type { VenueKind } from './types'
+import { getEnvironmentValue, type EnvironmentKey } from '../../environment'
 
 export interface VenueDescription {
   /** Venue name; also the `id` `GET /venues/registry` reports. */
@@ -35,8 +36,8 @@ export interface VenueDescription {
 }
 
 /** Whether an API key env var is set to something non-blank. */
-function hasApiKey(envVar: string): boolean {
-  const key = process.env[envVar]
+function hasApiKey(envVar: EnvironmentKey): boolean {
+  const key = getEnvironmentValue(envVar)
   return Boolean(key && key.trim())
 }
 

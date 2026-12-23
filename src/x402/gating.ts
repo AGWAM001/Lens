@@ -11,9 +11,10 @@
  * Both `middleware/x402.ts` (the payment gate itself) and
  * `middleware/cachePolicy.ts` (which must keep paid responses out of shared
  * caches) read from here, so the two can no longer drift apart. Everything in
- * this file is pure data + env reads: no imports, so it is safe to use from
- * any middleware and trivially unit-testable.
+ * this file is pure data + env reads: its only import is the environment
+ * reader, so it is safe to use from any middleware and trivially unit-testable.
  */
+import { getEnvironment, getEnvironmentValue } from '../environment'
 
 /** A route gated by x402 and its per-call price. */
 export interface GatedRoute {
@@ -107,8 +108,8 @@ export type GatingNetworkName = 'testnet' | 'mainnet'
  *   2. `ORACLE_PAYMENT_ADDRESS` (back-compat with single-network setups)
  */
 export function paymentAddressFor(network: GatingNetworkName): string | undefined {
-  const suffix = network.toUpperCase()
-  return process.env[`ORACLE_PAYMENT_ADDRESS_${suffix}`] || process.env.ORACLE_PAYMENT_ADDRESS
+  const suffix = network.toUpperCase() as 'TESTNET' | 'MAINNET'
+  return getEnvironmentValue(`ORACLE_PAYMENT_ADDRESS_${suffix}`) || getEnvironment().ORACLE_PAYMENT_ADDRESS
 }
 
 /** True if x402 gating should be active for at least one network. */

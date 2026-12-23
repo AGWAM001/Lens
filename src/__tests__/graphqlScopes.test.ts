@@ -119,6 +119,7 @@ vi.mock('../routes/tvl', () => ({
 }))
 vi.mock('../config', () => ({
   activeNetwork: 'testnet',
+  getEnvironment: () => ({}),
   config: {
     pairs: mocks.pairs,
   },

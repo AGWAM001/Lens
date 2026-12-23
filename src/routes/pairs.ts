@@ -16,6 +16,8 @@ import '../middleware/network' // declares req.network on the FastifyRequest typ
 import { admin_auth_failures_total } from '../metrics'
 
 import { apiError } from '../errors'
+import { getEnvironment } from '../environment'
+
 export interface PairWithLatest {
   pairKey: string
   assetA: AssetId
@@ -126,7 +128,7 @@ export async function listPairs(
 
 /** Route-level write gate, independent of the optional global API-key hook. */
 async function requirePairAdmin(req: FastifyRequest, reply: FastifyReply) {
-  const expected = process.env.ADMIN_API_KEY
+  const expected = getEnvironment().ADMIN_API_KEY
   const supplied = req.headers['x-admin-key'] ?? req.headers['authorization']?.replace(/^Bearer /, '')
   const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest()
   if (!expected || typeof supplied !== 'string' ||

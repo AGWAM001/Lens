@@ -332,14 +332,31 @@ UptimeRobot monitor pings `GET /status` every 5 minutes.
 
 ### Environment variables
 
-There is **no central env validation** (#338): `WATCHED_PAIRS` format throws at
-startup (`parseWatchedPairs`, `src/config.ts` → fatal exit 1), everything else
-is read directly from `process.env` at first use. Common misconfigurations and
-their exact symptoms:
+Every variable is declared in `src/environment.ts`, the only file under `src/`
+that reads `process.env`. At start-up the service goes over all of them and logs
+one warning (component `startup`, field `envVar`) for each value that cannot mean
+what it says. The warning names the variable, never the value. A number that is
+not a number, or a service address that is not a URL, is ignored and the default
+is used.
+
+Clean-up jobs differ, because a guess there deletes rows. A setting that is not a
+number makes the job refuse to run, with two exceptions. The audit clean-up
+(`VENUE_DISPERSION_RETENTION_DAYS`, `QUARANTINED_PRICE_POINT_RETENTION_DAYS`,
+`ORACLE_PUBLICATION_RETENTION_DAYS`, `AUDIT_PRUNE_*`) logs an error and goes on
+with its default, so it still deletes. A blank `PRICE_AGGREGATES_RETENTION_DAYS`
+is read as 0 days: the job runs and keeps only the newest
+`PRICE_AGGREGATES_KEEP_ROWS` rows of each series. Leave a variable out to get its
+default.
+
+A bad value stops the start only where the table says so, and in production a
+missing `DATABASE_URL` does too. Common misconfigurations and their exact
+symptoms:
 
 | Misconfiguration | Symptom | Signal |
 |---|---|---|
 | Bad `DATABASE_URL` | Process never starts | log `fatal startup error`, exit 1 |
+| `DATABASE_URL` unset with `NODE_ENV=production` | Process never starts | `[config] DATABASE_URL is required in production`, exit 1 |
+| `GRAPHQL_MAX_QUERY_DEPTH` or `PRICE_POINTS_RETENTION_DAYS` not a positive number | Process never starts | an error that names the variable, exit 1 |
 | Bad `REDIS_URL` | Runs, uncached | boot warn `redis unavailable, continuing without cache`; `X-Cache: MISS` forever on `/price` |
 | `ORACLE_PAYMENT_ADDRESS` unset | Payment gating silently off — **gated data served free** | log `x402 gating disabled`; no 402s from `/price` |
 | `ADMIN_TOKEN` unset | Admin surface unusable (by design) | every `POST/DELETE /admin/keys` and `/admin/usage*` → **401** `code: admin_unauthorized` (`isAdminAuthorized`, `src/api/auth.ts`), counted in `admin_auth_failures_total` on `GET /metrics` |
@@ -347,6 +364,7 @@ their exact symptoms:
 | `GLOBAL_RATE_LIMIT_MAX` invalid (not a positive integer) | Process never starts | `buildApp` throws → `fatal startup error`, exit 1. Default ceiling when unset: 1000 req/min per instance, with expensive route templates shed at 80% and health probes exempt (`src/middleware/globalRateLimit.ts`) |
 | `READINESS_REDIS_CHECK=false` | Redis dropped from readiness | `GET /ready` no longer fails when Redis is down |
 | Bad `WATCHED_PAIRS` | Process never starts | log `fatal startup error` with the parse error, exit 1 |
+| Bad `PEGGED_ASSETS`, or an unknown `LOG_LEVEL` | Process never starts | the error is thrown while the settings load, exit 1 |
 | `DB_STATEMENT_TIMEOUT_MS` too low | Routes return **503 `DB_QUERY_TIMEOUT`** for slow queries | `db_query_timeouts_total{kind="statement"}` rising |
 | Startup parameters refused by a pooler | Runs, **without query time limits** | boot warn `database refused statement_timeout/idle_in_transaction_session_timeout as startup parameters`; `db_statement_timeout_seconds` = 0 |
 

@@ -2,6 +2,7 @@ import { type NetworkName } from '../config'
 import { median } from '../pricing/twap'
 import { prisma as defaultPrisma, pgPool } from '../db'
 import { createLogger } from '../logger'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('ingest:plausibility')
 
@@ -10,24 +11,27 @@ export const DEFAULT_PLAUSIBILITY_WINDOW_MINUTES = 60 // 60-minute rolling windo
 export const DEFAULT_PLAUSIBILITY_MIN_SAMPLES = 1 // at least 1 sample needed
 
 export function getPlausibilityThreshold(): number {
-  if (process.env.INGEST_PLAUSIBILITY_THRESHOLD) {
-    const parsed = parseFloat(process.env.INGEST_PLAUSIBILITY_THRESHOLD)
+  const raw = getEnvironment().INGEST_PLAUSIBILITY_THRESHOLD
+  if (raw) {
+    const parsed = parseFloat(raw)
     if (Number.isFinite(parsed) && parsed >= 0) return parsed
   }
   return DEFAULT_PLAUSIBILITY_THRESHOLD
 }
 
 export function getPlausibilityWindowMinutes(): number {
-  if (process.env.INGEST_PLAUSIBILITY_WINDOW_MINUTES) {
-    const parsed = parseInt(process.env.INGEST_PLAUSIBILITY_WINDOW_MINUTES, 10)
+  const raw = getEnvironment().INGEST_PLAUSIBILITY_WINDOW_MINUTES
+  if (raw) {
+    const parsed = parseInt(raw, 10)
     if (Number.isFinite(parsed) && parsed > 0) return parsed
   }
   return DEFAULT_PLAUSIBILITY_WINDOW_MINUTES
 }
 
 export function getPlausibilityMinSamples(): number {
-  if (process.env.INGEST_PLAUSIBILITY_MIN_SAMPLES) {
-    const parsed = parseInt(process.env.INGEST_PLAUSIBILITY_MIN_SAMPLES, 10)
+  const raw = getEnvironment().INGEST_PLAUSIBILITY_MIN_SAMPLES
+  if (raw) {
+    const parsed = parseInt(raw, 10)
     if (Number.isFinite(parsed) && parsed >= 0) return parsed
   }
   return DEFAULT_PLAUSIBILITY_MIN_SAMPLES

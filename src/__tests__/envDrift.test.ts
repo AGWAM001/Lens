@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve, join, relative } from 'node:path'
 import ts from 'typescript'
+import { ENVIRONMENT_KEYS } from '../environment'
 
 const rootDir = resolve(__dirname, '../..')
 const srcDir = resolve(rootDir, 'src')
@@ -147,6 +148,10 @@ export function extractEnvReadsFromSource(sourceCode: string, fileName: string):
       if (isProcessEnv(node.expression)) {
         addRead(node.name.getText(sourceFile), node)
       }
+      // Typed access through src/environment.ts.
+      if (node.expression.getText(sourceFile) === 'getEnvironment()') {
+        addRead(node.name.getText(sourceFile), node)
+      }
     }
 
     // 2. process.env['X'] or process.env[`X_${suffix}`]
@@ -161,6 +166,19 @@ export function extractEnvReadsFromSource(sourceCode: string, fileName: string):
             addRead(`${head}TESTNET`, node)
             addRead(`${head}MAINNET`, node)
           }
+        }
+      }
+    }
+
+    // Keyed access through src/environment.ts.
+    if (ts.isCallExpression(node) && node.expression.getText(sourceFile) === 'getEnvironmentValue') {
+      const arg = node.arguments[0]
+      if (arg && ts.isStringLiteral(arg)) addRead(arg.text, node)
+      else if (arg && ts.isTemplateExpression(arg)) {
+        const head = arg.head.text
+        if (head.endsWith('_')) {
+          addRead(`${head}TESTNET`, node)
+          addRead(`${head}MAINNET`, node)
         }
       }
     }
@@ -246,6 +264,33 @@ describe('.env.example drift guard', () => {
 
     expect(missing).toHaveLength(1)
     expect(missing[0].name).toBe('MCP_UNDOCUMENTED_TEST_VAR')
+  })
+
+  it('declares every variable of .env.example in src/environment.ts, so start-up checks it', () => {
+    const declared = new Set<string>(ENVIRONMENT_KEYS)
+    expect([...parseEnvExample(envExamplePath)].filter(name => !declared.has(name))).toEqual([])
+  })
+
+  it('documents every variable src/environment.ts declares, or says why not', () => {
+    const documentedVars = parseEnvExample(envExamplePath)
+    expect(
+      ENVIRONMENT_KEYS.filter(name => !documentedVars.has(name) && !(name in UNDOCUMENTED_ENV_ALLOW_LIST))
+    ).toEqual([])
+  })
+
+  it('reads process.env in src/environment.ts and nowhere else under src/ (#338)', { timeout: 60_000 }, () => {
+    const readers: string[] = []
+    for (const file of getSourceFiles(srcDir)) {
+      const sourceFile = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+      let reads = false
+      const visit = (node: ts.Node) => {
+        if (ts.isPropertyAccessExpression(node) && node.getText(sourceFile).replace(/[?\s]/g, '') === 'process.env') reads = true
+        ts.forEachChild(node, visit)
+      }
+      visit(sourceFile)
+      if (reads) readers.push(relative(rootDir, file))
+    }
+    expect(readers).toEqual([join('src', 'environment.ts')])
   })
 
   it('requires every allow-list entry to have an explicit rationale', () => {

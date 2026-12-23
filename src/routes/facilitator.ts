@@ -8,6 +8,7 @@ import { CAIP2_BY_NETWORK, getFacilitator, type SettleResponseShape } from '../x
 import { submitCatalogListing } from '../bazaar/catalog'
 import type { RegisterBazaarResourceInput } from '../bazaar/types'
 import { toExtensionResponses } from '../bazaar/validation'
+import { getEnvironment, getEnvironmentValue } from '../environment'
 
 /**
  * `POST /settle` — the facilitator endpoint that actually submits a payment.
@@ -248,9 +249,9 @@ export async function registerSettleRoute(app: FastifyInstance) {
       }
 
       // ── Spend ceiling checks (#147) ──────────────────────────────────────────
-      const spendCeiling = parseFloat(process.env.FACILITATOR_SPEND_CEILING ?? '0')
+      const spendCeiling = parseFloat(getEnvironment().FACILITATOR_SPEND_CEILING ?? '0')
       const dailyCeilingVar = network === 'mainnet' ? 'FACILITATOR_DAILY_CEILING_MAINNET' : 'FACILITATOR_DAILY_CEILING_TESTNET'
-      const dailyCeiling = parseFloat(process.env[dailyCeilingVar] ?? '0')
+      const dailyCeiling = parseFloat(getEnvironmentValue(dailyCeilingVar) ?? '0')
       const ceilingConfigured = spendCeiling > 0 || dailyCeiling > 0
 
       const authAmount = extractAuthoritativeAmount(transactionXdr, network)
@@ -331,7 +332,7 @@ export async function registerSettleRoute(app: FastifyInstance) {
       // Identity comes strictly from authenticated API key ID (req.apiKey.id or bearer token lookup).
       // We deliberately refuse caller-supplied headers (origin, x-caller-id) and body fields (payTo)
       // to ensure the allow-list cannot be bypassed by forging headers.
-      const allowlist = process.env.FACILITATOR_CALLER_ALLOWLIST
+      const allowlist = getEnvironment().FACILITATOR_CALLER_ALLOWLIST
       if (allowlist && allowlist.trim() !== '') {
         const allowed = allowlist.split(',').map((s) => s.trim().toLowerCase())
         let callerKeyId = (req.apiKey?.id ?? '').toLowerCase()
