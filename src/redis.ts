@@ -49,7 +49,7 @@ redis.on('error', (err) => {
   suppressedRedisErrors = 0
 })
 
-type CacheName = 'price' | 'snapshot' | 'asset'
+type CacheName = 'price' | 'snapshot' | 'asset' | 'tvl'
 
 async function readCache(cache: CacheName, key: string): Promise<string | null> {
   let value: string | null
@@ -113,4 +113,38 @@ export async function setCachedAsset(
   ttlSeconds: number
 ): Promise<void> {
   await writeCache('asset', `lens:${network}:asset:${assetKey}`, data, ttlSeconds)
+}
+
+/**
+ * TVL cache. Keyed by network (and, for history, the requested window) so a
+ * testnet result is never served to a mainnet caller and a 24h history is not
+ * served for a 720h request. Short TTL aligned with the REST /tvl Cache-Control
+ * max-age (120s); see config.cache.tvlTtl.
+ */
+export async function getCachedTvl(network: NetworkName): Promise<string | null> {
+  return readCache('tvl', `lens:tvl:${network}`)
+}
+
+export async function setCachedTvl(
+  network: NetworkName,
+  data: object,
+  ttlSeconds: number,
+): Promise<void> {
+  await writeCache('tvl', `lens:tvl:${network}`, data, ttlSeconds)
+}
+
+export async function getCachedTvlHistory(
+  network: NetworkName,
+  windowHours: number,
+): Promise<string | null> {
+  return readCache('tvl', `lens:tvl:history:${network}:${windowHours}`)
+}
+
+export async function setCachedTvlHistory(
+  network: NetworkName,
+  windowHours: number,
+  data: object,
+  ttlSeconds: number,
+): Promise<void> {
+  await writeCache('tvl', `lens:tvl:history:${network}:${windowHours}`, data, ttlSeconds)
 }

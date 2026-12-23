@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { pgPool } from '../db'
-import { activeNetwork, type NetworkName } from '../config'
+import { activeNetwork, config, type NetworkName } from '../config'
 import '../middleware/network'
+import { getCachedTvl, setCachedTvl, getCachedTvlHistory, setCachedTvlHistory } from '../redis'
 import { poolSnapshotHistoryLimitHours } from '../jobs/poolSnapshotRetention'
 import { z } from 'zod'
 import { formatValidationError } from '../validation'
@@ -176,7 +177,7 @@ export async function getAssetUsdPrices(
   return priceMap
 }
 
-export async function computeCurrentTvl(network: NetworkName): Promise<TvlResponse> {
+async function computeCurrentTvlImpl(network: NetworkName): Promise<TvlResponse> {
   const prices = await getAssetUsdPrices(network)
 
   // 1. Fetch latest snapshot per pool in pool_snapshots (Stellar Classic AMM)
@@ -357,7 +358,7 @@ export async function computeCurrentTvl(network: NetworkName): Promise<TvlRespon
   }
 }
 
-export async function computeTvlHistory(
+async function computeTvlHistoryImpl(
   network: NetworkName,
   windowHours: number = 24,
 ): Promise<TvlHistoryResponse> {
@@ -437,6 +438,71 @@ export async function computeTvlHistory(
     interval: '60m',
     points,
   }
+}
+
+// In-flight deduplication: a single GraphQL document can alias `tvl` many
+// times, and each alias would otherwise re-run the (expensive) computation.
+// Reusing the same promise for a key makes those aliases share one execution.
+const inFlightCurrentTvl = new Map<NetworkName, Promise<TvlResponse>>()
+const inFlightTvlHistory = new Map<string, Promise<TvlHistoryResponse>>()
+
+export async function computeCurrentTvl(network: NetworkName): Promise<TvlResponse> {
+  const ttl = config.cache.tvlTtl
+
+  // Cache hit: serve the previously computed result without touching Postgres.
+  const cached = await getCachedTvl(network)
+  if (cached) {
+    try {
+      return JSON.parse(cached) as TvlResponse
+    } catch {
+      // Corrupt entry — fall through and recompute.
+    }
+  }
+
+  let promise = inFlightCurrentTvl.get(network)
+  if (!promise) {
+    promise = (async () => {
+      const result = await computeCurrentTvlImpl(network)
+      await setCachedTvl(network, result, ttl)
+      return result
+    })()
+    inFlightCurrentTvl.set(network, promise)
+    void promise.finally(() => inFlightCurrentTvl.delete(network))
+  }
+  return promise
+}
+
+export async function computeTvlHistory(
+  network: NetworkName,
+  windowHours: number = 24,
+  intervalMinutes: number = 60,
+): Promise<TvlHistoryResponse> {
+  const ttl = config.cache.tvlTtl
+  const cacheKey = `${network}:${windowHours}:${intervalMinutes}`
+
+  const cached = await getCachedTvlHistory(network, windowHours)
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached) as TvlHistoryResponse
+      // Only serve a cached entry whose window matches the request; the cache
+      // key is window-specific, but guard against a stale/foreign payload.
+      if (parsed.window === `${windowHours}h`) return parsed
+    } catch {
+      // Corrupt entry — fall through and recompute.
+    }
+  }
+
+  let promise = inFlightTvlHistory.get(cacheKey)
+  if (!promise) {
+    promise = (async () => {
+      const result = await computeTvlHistoryImpl(network, windowHours, intervalMinutes)
+      await setCachedTvlHistory(network, windowHours, result, ttl)
+      return result
+    })()
+    inFlightTvlHistory.set(cacheKey, promise)
+    void promise.finally(() => inFlightTvlHistory.delete(cacheKey))
+  }
+  return promise
 }
 
 export async function registerTvlRoutes(app: FastifyInstance): Promise<void> {

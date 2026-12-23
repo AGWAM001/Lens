@@ -729,6 +729,10 @@ const globalConfig = {
     // cheap, pollable summary, so a slightly stale copy is preferable to a
     // per-request scan, but callers must never be shown a minutes-old market.
     snapshotTtl: parseInt(process.env.SNAPSHOT_CACHE_TTL ?? '15', 10),
+    // TVL recomputation is expensive (multiple table scans + aggregation), so
+    // cache it briefly. Aligned with the REST /tvl Cache-Control max-age of
+    // 120s, but no longer than that: TVL moves as pools and prices move.
+    tvlTtl: parseInt(process.env.TVL_CACHE_TTL ?? '120', 10),
     // Issue #495: how long an API-key lookup (positive OR negative) is held in
     // the in-process auth cache before it must be re-read from Postgres. This
     // is the worst-case window in which a key revoked on ANOTHER instance can
