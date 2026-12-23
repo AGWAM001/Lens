@@ -52,13 +52,19 @@ vi.mock('../src/redis', () => ({ getCachedPrice: vi.fn().mockResolvedValue(null)
 vi.mock('../src/aggregator/bestRoute', () => ({ getBestRoute: vi.fn().mockResolvedValue({ route: 'SDEX' }) }))
 
 import { registerRESTRoutes } from '../src/api/rest'
-import { getNetworkConfig } from '../src/config'
+import { registerPair } from '../src/pairsRegistry'
 import { ingestPair as pollAmm } from '../src/ingest/venues/amm'
 import { resetSourceFailures } from '../src/ingest/sourceFailures'
 import { _resetHeartbeats } from '../src/venueHeartbeat'
 
 const NETWORK = 'testnet'
-const PAIR = getNetworkConfig(NETWORK).pairs[0]
+// Testnet watches no pair by default. Circle's testnet USDC, against XLM.
+const USDC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+const PAIR = {
+  pairKey: `USDC:${USDC}/XLM`,
+  assetA: { code: 'USDC', issuer: USDC },
+  assetB: { code: 'XLM', issuer: null },
+}
 const MINUTE = 60_000
 const START = new Date('2026-12-01T00:00:00Z').getTime()
 
@@ -118,6 +124,7 @@ describe('a venue from quiet to down and back (#219)', () => {
       { source: 'AMM', price: 0.3, volume: 100, eventId: 'amm-trade' },
     ]
     table.splice(0, table.length, ...trades)
+    registerPair(PAIR, NETWORK)
     app = Fastify({ logger: false })
     await registerRESTRoutes(app)
     await app.ready()

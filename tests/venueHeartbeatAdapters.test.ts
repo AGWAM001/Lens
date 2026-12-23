@@ -40,7 +40,13 @@ import { ingestGateioPair } from '../src/ingest/venues/gateio'
 import { ingestCoinbasePair, _setCoinbaseClient } from '../src/ingest/venues/coinbase'
 
 const NETWORK = 'testnet'
-const PAIR = getNetworkConfig(NETWORK).pairs[0]
+// Testnet watches no pair by default. Circle's testnet USDC, against XLM.
+const USDC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+const PAIR = {
+  pairKey: `USDC:${USDC}/XLM`,
+  assetA: { code: 'USDC', issuer: USDC },
+  assetB: { code: 'XLM', issuer: null },
+}
 const down = () => Promise.reject(new Error('down'))
 
 /** The heartbeat in three words: was it read, did it write, how often did it fail. */
