@@ -57,7 +57,7 @@ one that keeps a merely-slow client connected — would never run.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WS_COALESCE_INTERVAL_MS` | `100` | Max updates per second per client. `0` disables the window. |
+| `WS_COALESCE_INTERVAL_MS` | `100` | A time in milliseconds: the shortest gap between two updates sent to one client. Updates that arrive sooner are coalesced, and only the newest is kept. `100` is at most 10 updates per second per client. `0` disables the window. |
 | `WS_SLOW_CLIENT_BUFFER_BYTES` | `262144` (256 KiB) | Queued bytes above which updates are coalesced. Over a thousand ticks of backlog. |
 | `WS_MAX_BUFFERED_BYTES` | `1048576` (1 MiB) | Queued bytes above which the client is closed. |
 | `WS_MAX_CONGESTED_MS` | `30000` | How long a client may stay congested. `0` keeps them indefinitely. |
@@ -77,19 +77,32 @@ one that keeps a merely-slow client connected — would never run.
   a timer. Aggregate only: one series per client would be unbounded cardinality
   driven by caller-supplied subscription strings.
 
-All four keep the existing bounded `pair` label: pair-specific subscriptions are
-recorded as `other`, `*` is the aggregate. See
-[`http-metrics.md`](http-metrics.md).
+The `pair` label is bounded. A subscription to a pair this deployment watches
+keeps that pair as its label, so "which pair has subscribers" can be answered.
+A subscription to any other pair is recorded as `other`. `*` is the aggregate.
+See [`http-metrics.md`](http-metrics.md).
+
+The three counters and `ws_clients_total` record every event **twice**: once
+under its pair label (or `other`) and once under `*`. A subscription to `*`
+itself is recorded under `*` only. `ws_buffered_bytes` has the `*` series only.
+
+So read a total from `pair="*"`. A `sum()` over every label adds the pair
+series and the `*` series together, and counts a client that follows one pair
+twice.
 
 ## Queries
 
 ```promql
 # Clients evicted for backpressure, per second
-sum(rate(ws_clients_dropped_total[5m]))
+sum(rate(ws_clients_dropped_total{pair="*"}[5m]))
 
-# Updates coalesced away, as a fraction of everything we tried to send
-sum(rate(ws_messages_dropped_total[5m]))
-  / sum(rate(ws_messages_sent_total[5m])) + sum(rate(ws_messages_dropped_total[5m]))
+# Updates coalesced away, as a fraction of everything we tried to send.
+# The brackets matter: without them the division is done first.
+sum(rate(ws_messages_dropped_total{pair="*"}[5m]))
+  / (
+      sum(rate(ws_messages_sent_total{pair="*"}[5m]))
+    + sum(rate(ws_messages_dropped_total{pair="*"}[5m]))
+  )
 
 # Total queued bytes across every client — the thing that used to grow unbounded
 ws_buffered_bytes{pair="*"}
@@ -105,7 +118,7 @@ groups:
   - name: lens-websocket
     rules:
       - alert: LensWebsocketClientsDropped
-        expr: sum(rate(ws_clients_dropped_total[10m])) > 0.1
+        expr: sum(rate(ws_clients_dropped_total{pair="*"}[10m])) > 0.1
         for: 10m
         labels: { severity: warning }
         annotations:

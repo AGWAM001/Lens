@@ -61,11 +61,18 @@ function byteLength(text: string): number {
   return Buffer.byteLength(text, 'utf8')
 }
 
-/** Cut `text` down to at most `maxBytes` without splitting a UTF-8 sequence. */
+/**
+ * Cut `text` down to at most `maxBytes` without splitting a UTF-8 sequence.
+ *
+ * A character cut in the middle is dropped, not replaced. `{ stream: true }`
+ * makes the decoder hold an unfinished sequence back. A plain `decode` turns
+ * it into U+FFFD, which is three bytes long: `aé` cut at 2 bytes came out as
+ * `a` and U+FFFD, a broken character in a result of 4 bytes, over the limit.
+ */
 function sliceToBytes(text: string, maxBytes: number): string {
   if (byteLength(text) <= maxBytes) return text
   const bytes = Buffer.from(text, 'utf8').subarray(0, maxBytes)
-  return new TextDecoder('utf-8').decode(bytes)
+  return new TextDecoder('utf-8').decode(bytes, { stream: true })
 }
 
 interface Collection {
@@ -238,7 +245,10 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<C
         // Keep the part that fits, drop the rest, and stop reading — the point
         // is that the overshoot never lands in memory at all.
         const kept = chunk.subarray(0, chunk.byteLength - (received - maxBytes))
-        text += decoder.decode(kept)
+        // Still `stream: true`, and no flush afterwards: a character the cap
+        // cuts through stays in the decoder and is dropped. Flushing would
+        // write it out as U+FFFD and take the text over the cap.
+        text += decoder.decode(kept, { stream: true })
         await reader.cancel().catch(() => undefined)
         return { text, exceeded: true }
       }

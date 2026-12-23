@@ -872,7 +872,7 @@ Pack and install `@divinity-labs/lens-client` from the repo (see
 
 ```bash
 npm run client:build
-npm --prefix clients/typescript pack
+(cd clients/typescript && npm pack)
 # In your application project:
 npm install /path/to/divinity-labs-lens-client-0.2.0.tgz
 ```
