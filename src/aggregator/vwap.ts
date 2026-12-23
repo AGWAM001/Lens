@@ -3,6 +3,7 @@ import { config, type NetworkName } from '../config'
 import type { DecimalFormat } from '../utils/decimals'
 import { getOnChainSources, getVenueClassification } from '../ingest/venues'
 import { getFailedSources } from '../ingest/sourceFailures'
+import { getEnvironment } from '../environment'
 
 export const STALENESS_THRESHOLD_SECONDS = 300
 export const HIGH_CONFIDENCE_MAX_AGE_SECONDS = 30
@@ -562,7 +563,7 @@ export async function getAggregatedPrice(
 
   const staleThreshold = options?.staleThresholdSeconds
     ?? (config as any).pricing?.staleThresholdSeconds
-    ?? parseInt(process.env.PRICE_STALE_THRESHOLD_SECONDS ?? process.env.STALENESS_BOUND_SECONDS ?? '300', 10)
+    ?? parseInt(getEnvironment().PRICE_STALE_THRESHOLD_SECONDS ?? getEnvironment().STALENESS_BOUND_SECONDS ?? '300', 10)
 
   const isString = options?.decimalFormat === 'string'
   const guardStr = (r: VwapDetailedResult) => (r.num > 0 && !r.stale ? r.raw : '0')

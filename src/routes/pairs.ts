@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { getActivePairs, parseAssetStr, makePairKey, registerPair, persistPair, hasPair } from '../pairsRegistry'
 import { pgPool } from '../db'
-import { activeNetwork, getEnvironment, type NetworkName } from '../config'
+import { activeNetwork, type NetworkName } from '../config'
 import type { AssetId, WatchedPair } from '../types'
 import {
   PAIRS_DEFAULT_LIMIT,
@@ -16,6 +16,8 @@ import '../middleware/network' // declares req.network on the FastifyRequest typ
 import { admin_auth_failures_total } from '../metrics'
 
 import { apiError } from '../errors'
+import { getEnvironment } from '../environment'
+
 export interface PairWithLatest {
   pairKey: string
   assetA: AssetId

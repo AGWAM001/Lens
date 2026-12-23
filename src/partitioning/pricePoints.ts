@@ -1,3 +1,5 @@
+import { getEnvironment } from '../environment'
+
 export interface PgClientLike {
   query(sql: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>
 }
@@ -32,7 +34,7 @@ export function parsePricePointsRetentionDays(raw: string | undefined): number {
 
 /** Validated retention window shared by the retention and partition jobs. */
 export const PRICE_POINTS_RETENTION_DAYS = parsePricePointsRetentionDays(
-  process.env.PRICE_POINTS_RETENTION_DAYS
+  getEnvironment().PRICE_POINTS_RETENTION_DAYS
 )
 
 export interface PartitionCreationResult {

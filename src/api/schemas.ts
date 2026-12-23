@@ -15,7 +15,7 @@
  */
 import Ajv from 'ajv'
 import type { FastifyInstance, FastifySchema } from 'fastify'
-import { getEnvironment } from '../config'
+import { getEnvironment } from '../environment'
 
 /**
  * One dependency probe result, shared by `/ready`.

@@ -3,7 +3,7 @@ import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 // Partition DDL waits on table locks; longRunningDb keeps the pool-wide
 // statement_timeout from cancelling it (see src/db.ts).
 import { longRunningDb } from '../db'
-import { activeNetwork, getEnvironment } from '../config'
+import { activeNetwork } from '../config'
 import {
   ensurePricePointsPartitions,
   dropExpiredPricePointsPartitions,
@@ -17,6 +17,7 @@ export { PRICE_POINTS_RETENTION_DAYS }
 import { createLogger } from '../logger'
 import { runJob } from './jobMetrics'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:price-points-partition')
 

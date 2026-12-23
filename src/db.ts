@@ -16,10 +16,11 @@ import {
   price_points_quarantined_total,
   price_rejected_total,
 } from './metrics'
-import { config, getEnvironment, type NetworkName } from './config'
+import { config, type NetworkName } from './config'
 import { setBackfillDatabaseHandles } from './backfill/handles'
 import { createLogger } from './logger'
 import { partitionPricePointsByPlausibility } from './ingest/plausibility'
+import { getEnvironment } from './environment'
 
 const log = createLogger('db')
 

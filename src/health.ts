@@ -20,7 +20,7 @@
 import { pgPool } from './db'
 import { redis } from './redis'
 import { createLogger } from './logger'
-import { getEnvironment, getEnvironmentValue } from './config'
+import { getEnvironment, getEnvironmentValue, type EnvironmentKey } from './environment'
 
 const log = createLogger('health')
 
@@ -47,7 +47,7 @@ export function isBootComplete(): boolean {
 
 // ─── Probe configuration ──────────────────────────────────────────────────────
 
-function envMs(name: string, fallback: number): number {
+function envMs(name: EnvironmentKey, fallback: number): number {
   const raw = Number(getEnvironmentValue(name))
   return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : fallback
 }

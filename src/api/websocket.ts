@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import websocket from '@fastify/websocket'
-import { config, getEnvironment, type NetworkName } from '../config'
+import { config, type NetworkName } from '../config'
 import { X402_NETWORK_LABEL, paymentAddressFor, getX402ResourceServer } from '../x402/network'
 import { resolveNetworkName } from '../middleware/network'
 import { fanOutManager } from '../ws/fanout'
 import { getActivePairs } from '../pairsRegistry'
 import { v4 as uuid } from 'uuid'
 import { createInternalErrorBody, getCorrelationId, type ErrorCode } from '../errors'
+import { getEnvironment } from '../environment'
 
 const FACILITATOR_URL = getEnvironment().X402_FACILITATOR_URL ?? 'https://x402.org/facilitator'
 

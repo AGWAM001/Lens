@@ -12,9 +12,10 @@ import {
 } from './auth'
 import { defaultKeyExpiry } from './keyLifetime'
 import { copyUsageHistory } from '../x402/metering'
-import { getEnvironment } from '../config'
 
 import { apiError } from '../errors'
+import { getEnvironment } from '../environment'
+
 /** Generates a new opaque API key with a recognizable `lens_` prefix. */
 export function generateApiKey(): string {
   return `lens_${randomBytes(24).toString('hex')}`

@@ -2,12 +2,12 @@ import { Queue, Worker } from 'bullmq'
 import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 import { config, getNetworkConfig, type NetworkName } from '../config'
 import { prisma } from '../db'
-import { getEnvironment } from '../config'
 import { setCachedPrice } from '../redis'
 import { calculateVWAP, calculateOHLCV, getAggregatedPrice } from '../aggregator/vwap'
 import { getBestRoute } from '../aggregator/bestRoute'
 import { createLogger } from '../logger'
 import { runJob } from './jobMetrics'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:aggregate-refresh')
 

@@ -1,4 +1,5 @@
-import { activeNetwork, getEnvironment, type NetworkName } from '../config'
+import { activeNetwork, type NetworkName } from '../config'
+import { getEnvironment } from '../environment'
 
 const KNOWN_NETWORKS: readonly NetworkName[] = ['testnet', 'mainnet']
 

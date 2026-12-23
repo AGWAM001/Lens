@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import YAML from 'js-yaml'
 import Ajv, { type ErrorObject } from 'ajv'
-import { getEnvironment } from '../config'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('liveValidator')
 
@@ -64,7 +64,7 @@ export type LiveSpecRunResult =
  * the API's default port so `npm run spec:validate-live` needs no setup.
  */
 export function resolveLiveSpecBaseUrl(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = getEnvironment()
 ): string | undefined {
   const configured = env.LIVE_API_URL || env.LENS_URL
   if (configured) return configured.replace(/\/+$/, '')

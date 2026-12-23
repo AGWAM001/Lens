@@ -50,7 +50,7 @@ import { getMetrics, rate_limit_rejections_total } from './metrics'
 import { loggerOptions, createDestination } from './logger'
 import { databaseErrorReply } from './db'
 import { createCorsDelegator, type CorsConfig } from './cors'
-import { getEnvironment } from './config'
+import { getEnvironment } from './environment'
 
 /**
  * Routes the rate limiter skips.

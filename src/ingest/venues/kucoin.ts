@@ -26,6 +26,7 @@ import {
 } from './runner'
 import { fetchWithTimeout } from '../../fetch'
 import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
+import { getEnvironment } from '../../environment'
 
 const log = createLogger('ingester:kucoin')
 
@@ -52,8 +53,8 @@ export interface KuCoinCredentials {
  * without throwing, disabling the adapter cleanly.
  */
 export function getKuCoinCredentials(): KuCoinCredentials | null {
-  const apiKey = process.env.KUCOIN_API_KEY
-  const apiSecret = process.env.KUCOIN_API_SECRET
+  const apiKey = getEnvironment().KUCOIN_API_KEY
+  const apiSecret = getEnvironment().KUCOIN_API_SECRET
   if (!apiKey || !apiKey.trim()) {
     log.warn('KUCOIN_API_KEY is not configured; skipping KuCoin adapter initialization')
     return null

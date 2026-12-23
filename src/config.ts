@@ -1,198 +1,10 @@
 import 'dotenv/config'
 import { Networks, StrKey } from '@stellar/stellar-sdk'
-import { z } from 'zod'
+import { getEnvironment, getEnvironmentValue } from './environment'
 import { createLogger } from './logger'
 import type { WatchedPair, AssetId } from './types'
 
 const log = createLogger('config')
-
-/**
- * Every environment variable the process reads. This module is the only place
- * that reads `process.env`; everything else goes through `getEnvironment()` or
- * `getEnvironmentValue()`, so a variable cannot be read without being declared
- * here and documented in .env.example.
- */
-const PER_NETWORK_BASES = [
-  'HORIZON_URL', 'RPC_URL', 'NETWORK_PASSPHRASE', 'SOROSWAP_FACTORY_ADDRESS', 'SOROSWAP_TOKEN_LIST_URL',
-  'SOROSWAP_ENABLED', 'SOROSWAP_POLL_INTERVAL_MS', 'AQUARIUS_API_URL', 'AQUARIUS_ENABLED',
-  'REFLECTOR_CONTRACT_ID', 'REFLECTOR_ENABLED', 'WATCHED_PAIRS', 'FACILITATOR_SECRET_KEY', 'FACILITATOR_FEE_STROOPS',
-  'DEFINDEX_FACTORY_ADDRESS', 'DEFINDEX_ENABLED', 'DEFINDEX_POLL_INTERVAL_MS',
-  'PHOENIX_FACTORY_ADDRESS', 'PHOENIX_ENABLED', 'BLEND_POOLS', 'BLEND_BACKSTOP', 'BLEND_ENABLED', 'BLEND_POLL_INTERVAL_MS',
-  'SEP40_CONTRACT_ID', 'SEP40_PUBLISHER_SECRET_KEY', 'SEP40_ENABLED',
-  'ROUTING_MAX_HOPS', 'ROUTING_INTERMEDIATES', 'ORACLE_PAYMENT_ADDRESS',
-] as const
-
-const GLOBAL_KEYS = [
-  'NODE_ENV', 'STELLAR_NETWORK', 'ENABLED_NETWORKS', 'LOG_LEVEL',
-  'DATABASE_URL', 'DIRECT_DATABASE_URL', 'DB_POOL_SIZE', 'DB_POOL_TIMEOUT_MS',
-  'REDIS_URL', 'READINESS_REDIS_CHECK', 'PORT', 'HOST',
-  'POLL_INTERVAL_MS', 'SDEX_PAGE_SIZE', 'AMM_PAGE_SIZE', 'PRICE_CACHE_TTL', 'SNAPSHOT_CACHE_TTL',
-  'API_KEY_CACHE_TTL', 'PRICE_MIN_PLAUSIBLE', 'PRICE_MAX_PLAUSIBLE', 'HTTP_TIMEOUT_MS',
-  'OUTBOUND_ALLOWED_HOSTS', 'X402_FACILITATOR_URL', 'COINBASE_EXCHANGE_BASE_URL',
-  'WS_PING_INTERVAL_MS', 'WS_MAX_MISSED_PINGS',
-  'MCP_MAX_RESULT_BYTES', 'MCP_MAX_UPSTREAM_BYTES', 'MCP_DEFAULT_PAGE_LIMIT', 'MCP_MAX_PAGE_LIMIT',
-  'MCP_OPENAPI_PATH', 'MCP_TRANSPORT', 'MCP_HTTP_AUTH_TOKEN', 'MCP_HTTP_HOST', 'MCP_HTTP_PORT', 'MCP_HTTP_PATH',
-  'SEP40_DEVIATION_PCT', 'SEP40_MAX_INTERVAL_MS', 'SEP40_MIN_WRITE_INTERVAL_MS', 'SEP40_MAX_AGE_SECONDS', 'SEP40_POLL_INTERVAL_MS',
-  'PHOENIX_POLL_INTERVAL_MS', 'PHOENIX_POOL_CACHE_TTL_MS',
-  'INGEST_CYCLE_DEADLINE_MS',
-  'GLOBAL_RATE_LIMIT_MAX', 'ADMIN_API_KEY', 'ADMIN_TOKEN', 'REQUIRE_API_KEY', 'RATE_LIMIT_IP_MAX',
-  'KEY_ROTATION_OVERLAP_HOURS', 'KEY_LAST_USED_THROTTLE_SECONDS', 'API_KEY_LAST_USED_THROTTLE_SECONDS',
-  'CORS_ALLOWED_ORIGINS', 'CORS_ADMIN_ALLOWED_ORIGINS', 'CORS_PUBLIC_BLOCKED_ORIGINS',
-  'SNAPSHOT_PRUNE_BATCH_SIZE', 'RATE_PRUNE_BATCH_SIZE',
-  'PRICE_POINTS_RETENTION_DAYS', 'PRICE_POINTS_RETENTION_ENABLED', 'PRICE_POINTS_PRECREATE_DAYS', 'PRICE_POINTS_DROP_EXPIRED', 'PRICE_POINTS_PRUNE_BATCH_SIZE',
-  'BAZAAR_CATALOG_WRITES_PER_MIN', 'BAZAAR_CATALOG_WRITES_PER_DAY',
-  'LIVE_API_URL', 'LENS_URL', 'GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_REPOSITORY', 'GITHUB_STEP_SUMMARY',
-  'GRAPHQL_MAX_QUERY_DEPTH', 'READINESS_TIMEOUT_MS', 'READINESS_CACHE_MS',
-  'WS_BUFFER_SWEEP_INTERVAL_MS', 'WS_COALESCE_INTERVAL_MS', 'WS_MAX_CONGESTED_MS', 'WS_MAX_BUFFERED_BYTES', 'WS_SLOW_CLIENT_BUFFER_BYTES',
-] as const
-
-/**
- * Per-venue cycle deadlines are keyed by venue name, which the adapter registry
- * owns and which can grow, so they are read by prefix rather than listed here.
- */
-const CYCLE_DEADLINE_VENUE_PREFIX = 'INGEST_CYCLE_DEADLINE_MS_'
-const CYCLE_DEADLINE_KEYS = ['INGEST_CYCLE_DEADLINE_MS_TESTNET', 'INGEST_CYCLE_DEADLINE_MS_MAINNET'] as const
-
-const ENVIRONMENT_KEYS = [
-  ...GLOBAL_KEYS,
-  ...PER_NETWORK_BASES,
-  ...PER_NETWORK_BASES.flatMap(base => [`${base}_TESTNET`, `${base}_MAINNET`]),
-  ...CYCLE_DEADLINE_KEYS,
-] as const
-
-export type EnvironmentKey = (typeof ENVIRONMENT_KEYS)[number]
-
-/** Whether a name is a declared variable, for lookups keyed by a computed name. */
-export function isDeclaredEnvironmentKey(name: string): name is EnvironmentKey {
-  return (ENVIRONMENT_KEYS as readonly string[]).includes(name)
-}
-
-const envSchema = z.object(
-  Object.fromEntries(ENVIRONMENT_KEYS.map(key => [key, z.string().optional()])) as Record<EnvironmentKey, z.ZodOptional<z.ZodString>>
-)
-
-export type Environment = z.infer<typeof envSchema>
-
-/** Variables that must be an integer (a number of ms, pages, bytes, days, ...). */
-const numericEnvironmentKeys: readonly EnvironmentKey[] = [
-  ...CYCLE_DEADLINE_KEYS,
-  'PORT', 'DB_POOL_SIZE', 'DB_POOL_TIMEOUT_MS', 'POLL_INTERVAL_MS', 'SDEX_PAGE_SIZE', 'AMM_PAGE_SIZE',
-  'PRICE_CACHE_TTL', 'SNAPSHOT_CACHE_TTL', 'API_KEY_CACHE_TTL', 'HTTP_TIMEOUT_MS',
-  'WS_PING_INTERVAL_MS', 'WS_MAX_MISSED_PINGS', 'GLOBAL_RATE_LIMIT_MAX', 'RATE_LIMIT_IP_MAX',
-  'KEY_ROTATION_OVERLAP_HOURS', 'KEY_LAST_USED_THROTTLE_SECONDS', 'API_KEY_LAST_USED_THROTTLE_SECONDS',
-  'SNAPSHOT_PRUNE_BATCH_SIZE', 'RATE_PRUNE_BATCH_SIZE', 'PRICE_POINTS_PRUNE_BATCH_SIZE',
-  'PRICE_POINTS_RETENTION_DAYS', 'PRICE_POINTS_PRECREATE_DAYS',
-  'BAZAAR_CATALOG_WRITES_PER_MIN', 'BAZAAR_CATALOG_WRITES_PER_DAY',
-  'SEP40_MAX_INTERVAL_MS', 'SEP40_MIN_WRITE_INTERVAL_MS', 'SEP40_MAX_AGE_SECONDS', 'SEP40_POLL_INTERVAL_MS',
-  'PHOENIX_POLL_INTERVAL_MS', 'PHOENIX_POOL_CACHE_TTL_MS', 'INGEST_CYCLE_DEADLINE_MS',
-  'MCP_MAX_RESULT_BYTES', 'MCP_MAX_UPSTREAM_BYTES', 'MCP_DEFAULT_PAGE_LIMIT', 'MCP_MAX_PAGE_LIMIT', 'MCP_HTTP_PORT',
-  'ROUTING_MAX_HOPS',
-  'WS_BUFFER_SWEEP_INTERVAL_MS', 'WS_COALESCE_INTERVAL_MS', 'WS_MAX_CONGESTED_MS', 'WS_MAX_BUFFERED_BYTES', 'WS_SLOW_CLIENT_BUFFER_BYTES',
-  'GRAPHQL_MAX_QUERY_DEPTH', 'READINESS_TIMEOUT_MS', 'READINESS_CACHE_MS',
-  ...PER_NETWORK_BASES.filter(b => /_(POLL_INTERVAL_MS|FEE_STROOPS|MAX_HOPS)$/.test(b))
-    .flatMap(base => [base, `${base}_TESTNET`, `${base}_MAINNET`] as EnvironmentKey[]),
-]
-
-/** Variables that must be true or false when set. */
-const booleanEnvironmentKeys: readonly EnvironmentKey[] = [
-  'REQUIRE_API_KEY', 'READINESS_REDIS_CHECK',
-  ...PER_NETWORK_BASES.filter(b => /_ENABLED$/.test(b)).flatMap(base => [base, `${base}_TESTNET`, `${base}_MAINNET`] as EnvironmentKey[]),
-]
-
-/** Variables that must parse as an absolute URL when set. */
-const urlEnvironmentKeys: readonly EnvironmentKey[] = [
-  'REDIS_URL', 'X402_FACILITATOR_URL', 'COINBASE_EXCHANGE_BASE_URL',
-  'SOROSWAP_TOKEN_LIST_URL', 'AQUARIUS_API_URL', 'HORIZON_URL', 'RPC_URL',
-  ...(['SOROSWAP_TOKEN_LIST_URL', 'AQUARIUS_API_URL', 'HORIZON_URL', 'RPC_URL'] as const).flatMap(base => [`${base}_TESTNET`, `${base}_MAINNET`] as EnvironmentKey[]),
-]
-
-function isBlank(value: string | undefined): boolean {
-  return value === undefined || value.trim() === ''
-}
-
-/** Describe a malformed value without echoing it (it may be a secret). */
-function malformedReason(key: EnvironmentKey, value: string): string | undefined {
-  if (numericEnvironmentKeys.includes(key)) {
-    const trimmed = value.trim()
-    if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) return 'must be a safe integer'
-  }
-  if (booleanEnvironmentKeys.includes(key) && value !== 'true' && value !== 'false') return 'must be true or false'
-  if (urlEnvironmentKeys.includes(key)) {
-    try {
-      new URL(value)
-    } catch {
-      return 'must be a valid URL'
-    }
-  }
-  if (key === 'NODE_ENV' && !['development', 'test', 'production'].includes(value)) return 'must be development, test, or production'
-  if (key === 'STELLAR_NETWORK' && !['testnet', 'mainnet'].includes(value.toLowerCase())) return 'must be testnet or mainnet'
-  return undefined
-}
-
-/**
- * Only the database URL is checked at boot, because without it the process does
- * nothing useful. Every other malformed value is logged and ignored, so its
- * default applies at the point of use: a bad cache address or a bad optional
- * tuning knob must not take the whole API down at import time.
- */
-export function parseEnvironment(source: Record<string, string | undefined>): Environment {
-  const accepted: Record<string, string> = {}
-  for (const key of ENVIRONMENT_KEYS) {
-    const value = source[key]
-    if (isBlank(value)) continue
-    const reason = malformedReason(key, value as string)
-    if (reason) {
-      log.warn({ envVar: key }, `${key} ${reason}; ignoring it and using the default`)
-      continue
-    }
-    accepted[key] = value as string
-  }
-
-  if (source.NODE_ENV === 'production' && isBlank(accepted.DATABASE_URL)) {
-    throw new Error('[config] Invalid environment: DATABASE_URL is required in production')
-  }
-  return envSchema.parse(accepted)
-}
-
-let parsedEnvironment: Environment | undefined
-let environmentFingerprint = ''
-
-/** Parse the complete declared environment once, and again only if a caller changes it. */
-export function getEnvironment(): Environment {
-  const source = Object.fromEntries(ENVIRONMENT_KEYS.map(key => [key, process.env[key]]))
-  const fingerprint = JSON.stringify(source)
-  if (!parsedEnvironment || fingerprint !== environmentFingerprint) {
-    parsedEnvironment = parseEnvironment(source)
-    environmentFingerprint = fingerprint
-  }
-  return parsedEnvironment
-}
-
-/** Read a declared variable selected dynamically by a network suffix or venue name. */
-export function getEnvironmentValue(name: string): string | undefined {
-  if (!(ENVIRONMENT_KEYS as readonly string[]).includes(name)) {
-    throw new Error(`[config] ${name} is not a declared environment variable`)
-  }
-  return (getEnvironment() as Record<string, string | undefined>)[name]
-}
-
-/**
- * Read a per-venue override whose name is built from a venue name, under the
- * one prefix that allows it. Any other name is a programming error.
- */
-export function getPrefixedEnvironmentValue(name: string): string | undefined {
-  if (!name.startsWith(CYCLE_DEADLINE_VENUE_PREFIX)) {
-    throw new Error(`[config] ${name} is not a prefixed environment variable`)
-  }
-  const raw = process.env[name]
-  return raw === undefined || raw.trim() === '' ? undefined : raw
-}
-
-/** Prisma's CLI uses DIRECT_DATABASE_URL; fall back to the application URL. */
-export function ensureDirectDatabaseUrl(): void {
-  const env = getEnvironment()
-  if (!env.DIRECT_DATABASE_URL && env.DATABASE_URL) process.env.DIRECT_DATABASE_URL = env.DATABASE_URL
-}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -639,7 +451,7 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   // outside exchange, which an existing deployment never asked for. Only an
   // explicit "true" enables it, so an empty value or a typo leaves it off.
   const coinbaseEnabled =
-    (process.env[`COINBASE_ENABLED_${suffix}`] ?? '').trim().toLowerCase() === 'true'
+    (getEnvironmentValue(`COINBASE_ENABLED_${suffix}`) ?? '').trim().toLowerCase() === 'true'
 
   // ── Blend lending protocol ────────────────────────────────────────────────
   // The v1/v2 labels below are for readers only. The ingester reads each
@@ -741,8 +553,8 @@ function buildNetworkConfig(network: NetworkName): NetworkConfig {
   const defaultPegged =
     network === 'mainnet' ? MAINNET_DEFAULT_PEGGED : TESTNET_DEFAULT_PEGGED
   const rawPegged =
-    process.env[`PEGGED_ASSETS_${suffix}`] ??
-    process.env.PEGGED_ASSETS ??
+    getEnvironmentValue(`PEGGED_ASSETS_${suffix}`) ??
+    getEnvironment().PEGGED_ASSETS ??
     defaultPegged
 
   // ── Multi-hop Routing ───────────────────────────────────────────────────
@@ -838,6 +650,8 @@ function parsePairThresholds(raw: string | undefined): Record<string, number> {
 
 const globalConfig = {
   db: {
+    // The service refuses to start in production without DATABASE_URL (see
+    // checkEnvironment in src/environment.ts), so this default is for local use.
     url: getEnvironment().DATABASE_URL ?? 'postgresql://lens:lens@localhost:5432/lens',
     connectionLimit: parseInt(getEnvironment().DB_POOL_SIZE ?? '10', 10),
     poolTimeoutMs: parseInt(getEnvironment().DB_POOL_TIMEOUT_MS ?? '5000', 10),
@@ -857,9 +671,9 @@ const globalConfig = {
      * 0, "off" or "false" turns a limit off. An unparsable value falls back to
      * the default rather than failing start-up.
      */
-    statementTimeoutMs: dbTimeoutMs(process.env.DB_STATEMENT_TIMEOUT_MS, 30_000),
-    idleInTransactionTimeoutMs: dbTimeoutMs(process.env.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS, 60_000),
-    longRunningStatementTimeoutMs: dbTimeoutMs(process.env.DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS, 0),
+    statementTimeoutMs: dbTimeoutMs(getEnvironment().DB_STATEMENT_TIMEOUT_MS, 30_000),
+    idleInTransactionTimeoutMs: dbTimeoutMs(getEnvironment().DB_IDLE_IN_TRANSACTION_TIMEOUT_MS, 60_000),
+    longRunningStatementTimeoutMs: dbTimeoutMs(getEnvironment().DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS, 0),
   },
   redis: {
     url: getEnvironment().REDIS_URL ?? 'redis://localhost:6379',
@@ -872,15 +686,15 @@ const globalConfig = {
     pollIntervalMs: parseInt(getEnvironment().POLL_INTERVAL_MS ?? '5000', 10),
     sdexPageSize: parseInt(getEnvironment().SDEX_PAGE_SIZE ?? '200', 10),
     ammPageSize: parseInt(getEnvironment().AMM_PAGE_SIZE ?? '200', 10),
-    initialLookbackHours: parseInt(process.env.INGEST_INITIAL_LOOKBACK_HOURS ?? '0', 10),
+    initialLookbackHours: parseInt(getEnvironment().INGEST_INITIAL_LOOKBACK_HOURS ?? '0', 10),
     get plausibilityThreshold(): number {
-      return parseFloat(process.env.INGEST_PLAUSIBILITY_THRESHOLD ?? '0.20')
+      return parseFloat(getEnvironment().INGEST_PLAUSIBILITY_THRESHOLD ?? '0.20')
     },
     get plausibilityWindowMinutes(): number {
-      return parseInt(process.env.INGEST_PLAUSIBILITY_WINDOW_MINUTES ?? '60', 10)
+      return parseInt(getEnvironment().INGEST_PLAUSIBILITY_WINDOW_MINUTES ?? '60', 10)
     },
     get plausibilityMinSamples(): number {
-      return parseInt(process.env.INGEST_PLAUSIBILITY_MIN_SAMPLES ?? '1', 10)
+      return parseInt(getEnvironment().INGEST_PLAUSIBILITY_MIN_SAMPLES ?? '1', 10)
     },
   },
   /**
@@ -922,7 +736,7 @@ const globalConfig = {
     // TVL recomputation is expensive (multiple table scans + aggregation), so
     // cache it briefly. Aligned with the REST /tvl Cache-Control max-age of
     // 120s, but no longer than that: TVL moves as pools and prices move.
-    tvlTtl: parseInt(process.env.TVL_CACHE_TTL ?? '120', 10),
+    tvlTtl: parseInt(getEnvironment().TVL_CACHE_TTL ?? '120', 10),
     // Issue #495: how long an API-key lookup (positive OR negative) is held in
     // the in-process auth cache before it must be re-read from Postgres. This
     // is the worst-case window in which a key revoked on ANOTHER instance can
@@ -934,9 +748,9 @@ const globalConfig = {
     // longer than the price TTLs above on purpose: an issuer's home domain and
     // toml do not move minute to minute, and re-fetching them per request would
     // put a network round trip in front of every asset lookup.
-    assetTtl: parseInt(process.env.ASSET_CACHE_TTL ?? '3600', 10),
+    assetTtl: parseInt(getEnvironment().ASSET_CACHE_TTL ?? '3600', 10),
     // Failed verification lookups are retried after this short cache window.
-    assetFailureTtl: positiveNumber(process.env.ASSET_FAILURE_CACHE_TTL, 60),
+    assetFailureTtl: positiveNumber(getEnvironment().ASSET_FAILURE_CACHE_TTL, 60),
   },
   plausibility: {
     minPrice: parseFloat(getEnvironment().PRICE_MIN_PLAUSIBLE ?? '0.0000000001'),
@@ -944,33 +758,33 @@ const globalConfig = {
   },
   pricing: {
     staleThresholdSeconds: parseInt(
-      process.env.PRICE_STALE_THRESHOLD_SECONDS ?? process.env.STALENESS_BOUND_SECONDS ?? '300',
+      getEnvironment().PRICE_STALE_THRESHOLD_SECONDS ?? getEnvironment().STALENESS_BOUND_SECONDS ?? '300',
       10
     ),
   },
   premium: {
     get stalenessSeconds() {
-      return parseInt(process.env.PREMIUM_STALENESS_SECONDS ?? '60', 10)
+      return parseInt(getEnvironment().PREMIUM_STALENESS_SECONDS ?? '60', 10)
     },
   },
   http: {
     timeoutMs: parseInt(getEnvironment().HTTP_TIMEOUT_MS ?? '10000', 10),
   },
   reconciliation: {
-    intervalMs: parseInt(process.env.RECONCILIATION_INTERVAL_MS ?? '60000', 10),
-    freshnessWindowSeconds: parseInt(process.env.RECONCILIATION_FRESHNESS_SECONDS ?? '300', 10),
-    thresholdPct: parseFloat(process.env.RECONCILIATION_THRESHOLD_PCT ?? '2.0'),
-    cooldownSeconds: parseInt(process.env.RECONCILIATION_ALERT_COOLDOWN_SECONDS ?? '300', 10),
-    pairThresholds: parsePairThresholds(process.env.RECONCILIATION_PAIR_THRESHOLDS),
+    intervalMs: parseInt(getEnvironment().RECONCILIATION_INTERVAL_MS ?? '60000', 10),
+    freshnessWindowSeconds: parseInt(getEnvironment().RECONCILIATION_FRESHNESS_SECONDS ?? '300', 10),
+    thresholdPct: parseFloat(getEnvironment().RECONCILIATION_THRESHOLD_PCT ?? '2.0'),
+    cooldownSeconds: parseInt(getEnvironment().RECONCILIATION_ALERT_COOLDOWN_SECONDS ?? '300', 10),
+    pairThresholds: parsePairThresholds(getEnvironment().RECONCILIATION_PAIR_THRESHOLDS),
   },
   alerts: {
     // #775: threshold webhooks are evaluated against the pair's aggregate
     // price — the same value GET /price serves — on a short timer, never
     // against a single venue's tick and never inline with ingestion. See
     // docs/cookbook/alert-bot.md for the rule the three settings implement.
-    evaluationIntervalMs: parseInt(process.env.ALERT_EVALUATION_INTERVAL_MS ?? '15000', 10),
-    deadBandBps: parseInt(process.env.ALERT_DEAD_BAND_BPS ?? '10', 10),
-    cooldownSeconds: parseInt(process.env.ALERT_COOLDOWN_SECONDS ?? '300', 10),
+    evaluationIntervalMs: parseInt(getEnvironment().ALERT_EVALUATION_INTERVAL_MS ?? '15000', 10),
+    deadBandBps: parseInt(getEnvironment().ALERT_DEAD_BAND_BPS ?? '10', 10),
+    cooldownSeconds: parseInt(getEnvironment().ALERT_COOLDOWN_SECONDS ?? '300', 10),
   },
   ws: {
     pingIntervalMs: parseInt(getEnvironment().WS_PING_INTERVAL_MS ?? '30000', 10),

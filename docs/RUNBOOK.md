@@ -332,14 +332,23 @@ UptimeRobot monitor pings `GET /status` every 5 minutes.
 
 ### Environment variables
 
-There is **no central env validation** (#338): `WATCHED_PAIRS` format throws at
-startup (`parseWatchedPairs`, `src/config.ts` → fatal exit 1), everything else
-is read directly from `process.env` at first use. Common misconfigurations and
-their exact symptoms:
+Every variable is declared in `src/environment.ts`, the only file under `src/`
+that reads `process.env`. At start-up the service goes over all of them and logs
+one warning (component `startup`, field `envVar`) for each value that cannot mean
+what it says. The warning names the variable, never the value. A number that is
+not a number, or a service address that is not a URL, is ignored and the default
+is used. A bad setting of a clean-up job is not replaced: the job refuses to run,
+so nothing is deleted on a guess.
+
+A bad value stops the start only where the table says so, and in production a
+missing `DATABASE_URL` does too. Common misconfigurations and their exact
+symptoms:
 
 | Misconfiguration | Symptom | Signal |
 |---|---|---|
 | Bad `DATABASE_URL` | Process never starts | log `fatal startup error`, exit 1 |
+| `DATABASE_URL` unset with `NODE_ENV=production` | Process never starts | `[config] DATABASE_URL is required in production`, exit 1 |
+| `GRAPHQL_MAX_QUERY_DEPTH` or `PRICE_POINTS_RETENTION_DAYS` not a positive number | Process never starts | an error that names the variable, exit 1 |
 | Bad `REDIS_URL` | Runs, uncached | boot warn `redis unavailable, continuing without cache`; `X-Cache: MISS` forever on `/price` |
 | `ORACLE_PAYMENT_ADDRESS` unset | Payment gating silently off — **gated data served free** | log `x402 gating disabled`; no 402s from `/price` |
 | `ADMIN_TOKEN` unset | Admin surface unusable (by design) | every `POST/DELETE /admin/keys` and `/admin/usage*` → **401** `code: admin_unauthorized` (`isAdminAuthorized`, `src/api/auth.ts`), counted in `admin_auth_failures_total` on `GET /metrics` |

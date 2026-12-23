@@ -2,6 +2,7 @@ import { pgPool } from '../db'
 import { activeNetwork, config, type NetworkName } from '../config'
 import type { DecimalFormat } from '../utils/decimals'
 import { getOnChainSources } from '../ingest/venues'
+import { getEnvironment } from '../environment'
 
 // ─── TWAP — Time-Weighted Average Price ───────────────────────────────────────
 // Computed by averaging the midpoints of successive price points weighted by
@@ -94,7 +95,7 @@ export async function computeTWAP(
   const isString = options?.decimalFormat === 'string'
   const staleThreshold = options?.staleThresholdSeconds
     ?? (config as any).pricing?.staleThresholdSeconds
-    ?? parseInt(process.env.PRICE_STALE_THRESHOLD_SECONDS ?? process.env.STALENESS_BOUND_SECONDS ?? '300', 10)
+    ?? parseInt(getEnvironment().PRICE_STALE_THRESHOLD_SECONDS ?? getEnvironment().STALENESS_BOUND_SECONDS ?? '300', 10)
 
   const carryInMinutes = twapCarryInLookbackMinutes(windowMinutes)
 
@@ -359,7 +360,7 @@ export async function computeVWAP(
   const isString = options?.decimalFormat === 'string'
   const staleThreshold = options?.staleThresholdSeconds
     ?? (config as any).pricing?.staleThresholdSeconds
-    ?? parseInt(process.env.PRICE_STALE_THRESHOLD_SECONDS ?? process.env.STALENESS_BOUND_SECONDS ?? '300', 10)
+    ?? parseInt(getEnvironment().PRICE_STALE_THRESHOLD_SECONDS ?? getEnvironment().STALENESS_BOUND_SECONDS ?? '300', 10)
 
   let query: string
   let params: any[]

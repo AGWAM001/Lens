@@ -1,4 +1,3 @@
-import { getEnvironment } from '../config'
 import {
   GraphQLError,
   Kind,
@@ -8,6 +7,7 @@ import {
   type SelectionSetNode,
   type ValidationRule,
 } from 'graphql'
+import { getEnvironment } from '../environment'
 
 /** The deepest application selection in the current schema is three fields. */
 export const DEFAULT_MAX_GRAPHQL_QUERY_DEPTH = 3

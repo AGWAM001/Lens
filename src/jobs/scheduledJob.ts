@@ -1,6 +1,7 @@
 import { Queue, Worker } from 'bullmq'
 import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 import { createLogger } from '../logger'
+import { getEnvironment } from '../environment'
 
 /**
  * A recurring background job, described once and started with
@@ -45,7 +46,7 @@ export interface ScheduledJobHandle {
 
 /** BullMQ connection options: `REDIS_URL` when set, a local Redis otherwise. */
 export function redisConnection(): { url: string } | { host: string; port: number } {
-  const url = process.env.REDIS_URL
+  const url = getEnvironment().REDIS_URL
   if (url) return { url }
   return { host: 'localhost', port: 6379 }
 }

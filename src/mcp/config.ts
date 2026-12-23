@@ -1,4 +1,5 @@
-import { getEnvironment } from '../config'
+import { getEnvironment } from '../environment';
+
 
 export const DEFAULT_MCP_HTTP_HOST = '127.0.0.1';
 export const DEFAULT_MCP_HTTP_PORT = 3003;

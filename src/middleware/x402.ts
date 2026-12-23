@@ -5,7 +5,6 @@ import { X402_NETWORK_LABEL, isX402Configured, getX402ResourceServer } from '../
 import fp from 'fastify-plugin'
 import { apiError } from '../errors'
 import './network' // declares req.network on the FastifyRequest type
-import { getEnvironment } from '../config'
 
 // One source of truth for the gated-route list and the path matcher (issue #677):
 // the cache layer reads the same definitions, so the two can never drift.
@@ -17,6 +16,7 @@ import {
   paymentAddressFor,
   type GatedRoute,
 } from '../x402/gating'
+import { getEnvironment } from '../environment'
 
 export { GATED_ROUTES, matchesPathSegment, matchGatedRoute }
 export type { GatedRoute }

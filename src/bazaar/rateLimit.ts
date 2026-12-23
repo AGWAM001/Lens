@@ -1,6 +1,6 @@
 import type Redis from 'ioredis'
 import { redis } from '../redis'
-import { getEnvironment } from '../config'
+import { getEnvironment } from '../environment'
 
 /**
  * Per-`payTo` rate limiting on catalog writes (#131).
@@ -13,8 +13,8 @@ import { getEnvironment } from '../config'
 
 const WINDOW_SECONDS = 60
 
-// The env schema drops a malformed value with a warning rather than refusing
-// to boot, so this fallback is the layer that decides a bad limit: it applies.
+// A bad limit is reported at start-up (src/environment.ts) but does not stop the
+// service: this fallback decides what happens to it.
 function envLimit(value: string | undefined, fallback: number): number {
   const raw = Number(value)
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback

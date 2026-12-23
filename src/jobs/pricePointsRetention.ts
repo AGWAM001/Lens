@@ -4,7 +4,7 @@ import { DEFAULT_JOB_OPTIONS } from './jobOptions'
 // DB_LONG_RUNNING_STATEMENT_TIMEOUT_MS (default: no limit) instead of the
 // pool-wide DB_STATEMENT_TIMEOUT_MS that guards request traffic.
 import { longRunningDb } from '../db'
-import { activeNetwork, getEnvironment, type NetworkName } from '../config'
+import { activeNetwork, type NetworkName } from '../config'
 import { getEnabledNetworks } from '../network/enabledNetworks'
 import {
   price_points_pruned_total,
@@ -14,6 +14,7 @@ import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
 import { scheduleRetentionJob } from './scheduleRetentionJob'
 import { PRICE_POINTS_RETENTION_DAYS } from '../partitioning/pricePoints'
+import { getEnvironment } from '../environment'
 
 export { PRICE_POINTS_RETENTION_DAYS }
 

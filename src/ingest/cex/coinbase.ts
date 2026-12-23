@@ -37,7 +37,7 @@ import {
   toDecimalString,
   type ExactDecimal,
 } from './decimal'
-import { getEnvironment } from '../../config'
+import { getEnvironment } from '../../environment'
 
 const log = createLogger('ingest:cex:coinbase')
 

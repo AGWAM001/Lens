@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { config, activeNetwork, getEnvironment } from '../config.js';
+import { config, activeNetwork } from '../config.js';
 import { describeVenues } from '../ingest/venues/descriptions.js';
+import { getEnvironment } from '../environment.js';
 
 /**
  * A resource an agent can attach to its context once, rather than re-fetching by

@@ -4,6 +4,7 @@ import { getEnabledNetworks } from '../network/enabledNetworks'
 import { createLogger } from '../logger'
 import { runJob, recordJobRowsDeleted } from './jobMetrics'
 import type { ScheduledJobDefinition } from './scheduledJob'
+import { getEnvironment } from '../environment'
 
 const log = createLogger('job:pool-snapshot-retention')
 
@@ -14,7 +15,7 @@ const JOB_NAME = 'pool-snapshot-retention'
  * been pruned, so it is opt-in for now: nothing is deleted unless
  * POOL_SNAPSHOT_RETENTION_ENABLED=true.
  */
-export const POOL_SNAPSHOT_RETENTION_ENABLED = process.env.POOL_SNAPSHOT_RETENTION_ENABLED === 'true'
+export const POOL_SNAPSHOT_RETENTION_ENABLED = getEnvironment().POOL_SNAPSHOT_RETENTION_ENABLED === 'true'
 
 /**
  * Pool snapshots older than this many days are pruned by the retention job
@@ -22,17 +23,17 @@ export const POOL_SNAPSHOT_RETENTION_ENABLED = process.env.POOL_SNAPSHOT_RETENTI
  * Defaults to 30 days, exceeding the 24h historical lookbacks in /pools and /tvl.
  */
 export const POOL_SNAPSHOT_RETENTION_DAYS = Number(
-  process.env.POOL_SNAPSHOT_RETENTION_DAYS ?? 30
+  getEnvironment().POOL_SNAPSHOT_RETENTION_DAYS ?? 30
 )
 
 /** Maximum rows removed by one database statement during a pool snapshot retention run. */
 export const POOL_SNAPSHOT_PRUNE_BATCH_SIZE = Number(
-  process.env.POOL_SNAPSHOT_PRUNE_BATCH_SIZE ?? 1_000
+  getEnvironment().POOL_SNAPSHOT_PRUNE_BATCH_SIZE ?? 1_000
 )
 
 /** Pause between batches, in milliseconds, so requests and ingesters get the database in between. */
 export const POOL_SNAPSHOT_PRUNE_PAUSE_MS = Number(
-  process.env.POOL_SNAPSHOT_PRUNE_PAUSE_MS ?? 100
+  getEnvironment().POOL_SNAPSHOT_PRUNE_PAUSE_MS ?? 100
 )
 
 /**
@@ -40,7 +41,7 @@ export const POOL_SNAPSHOT_PRUNE_PAUSE_MS = Number(
  * batch size x this cap drains over several hourly runs instead of in one go.
  */
 export const POOL_SNAPSHOT_PRUNE_MAX_BATCHES = Number(
-  process.env.POOL_SNAPSHOT_PRUNE_MAX_BATCHES ?? 100
+  getEnvironment().POOL_SNAPSHOT_PRUNE_MAX_BATCHES ?? 100
 )
 
 /** Delay before the first run after boot. */
@@ -53,7 +54,7 @@ const RUN_EVERY_MS = 60 * 60 * 1000
  * Read from the environment on each call so it always matches what the job
  * is configured to delete.
  */
-export function poolSnapshotHistoryLimitHours(env: NodeJS.ProcessEnv = process.env): number | null {
+export function poolSnapshotHistoryLimitHours(env: Record<string, string | undefined> = getEnvironment()): number | null {
   if (env.POOL_SNAPSHOT_RETENTION_ENABLED !== 'true') return null
   const days = Number(env.POOL_SNAPSHOT_RETENTION_DAYS ?? 30)
   // An invalid value makes the job refuse to run, so no history is lost.

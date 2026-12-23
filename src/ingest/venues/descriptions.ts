@@ -23,6 +23,7 @@
 
 import { getNetworkConfig, type NetworkName } from '../../config'
 import type { VenueKind } from './types'
+import { getEnvironmentValue, type EnvironmentKey } from '../../environment'
 
 export interface VenueDescription {
   /** Venue name; also the `id` `GET /venues/registry` reports. */
@@ -35,8 +36,8 @@ export interface VenueDescription {
 }
 
 /** Whether an API key env var is set to something non-blank. */
-function hasApiKey(envVar: string): boolean {
-  const key = process.env[envVar]
+function hasApiKey(envVar: EnvironmentKey): boolean {
+  const key = getEnvironmentValue(envVar)
   return Boolean(key && key.trim())
 }
 

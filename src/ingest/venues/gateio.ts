@@ -26,6 +26,7 @@ import {
 } from './runner'
 import { fetchWithTimeout } from '../../fetch'
 import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
+import { getEnvironment } from '../../environment'
 
 const log = createLogger('ingester:gateio')
 
@@ -52,8 +53,8 @@ export interface GateioCredentials {
  * without throwing, disabling the adapter cleanly.
  */
 export function getGateioCredentials(): GateioCredentials | null {
-  const apiKey = process.env.GATEIO_API_KEY
-  const apiSecret = process.env.GATEIO_API_SECRET
+  const apiKey = getEnvironment().GATEIO_API_KEY
+  const apiSecret = getEnvironment().GATEIO_API_SECRET
   if (!apiKey || !apiKey.trim()) {
     log.warn('GATEIO_API_KEY is not configured; skipping Gate.io adapter initialization')
     return null

@@ -1,4 +1,5 @@
-import { getEnvironment } from '../config'
+import { getEnvironment } from '../environment'
+
 
 /**
  * Websocket backpressure policy.

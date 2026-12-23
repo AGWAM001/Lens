@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify'
 import type { FastifyCorsOptions } from '@fastify/cors'
-import { getEnvironment } from './config'
+import { getEnvironment } from './environment'
 
 /**
  * Route classification categories for CORS and security boundary enforcement.

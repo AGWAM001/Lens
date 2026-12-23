@@ -33,9 +33,10 @@
  *    commits together.
  */
 
-import { getEnvironmentValue, getPrefixedEnvironmentValue, isDeclaredEnvironmentKey, type NetworkName } from '../config'
+import type { NetworkName } from '../config'
 import { createLogger } from '../logger'
 import { ingester_abandoned_cycles_total } from '../metrics'
+import { getEnvironmentValue, getPrefixedEnvironmentValue } from '../environment'
 
 const log = createLogger('cycle-deadline')
 
@@ -125,14 +126,14 @@ export function getCycleDeadlineMs(venue: string, network: NetworkName): number 
 
   const venueNetworkKey = `INGEST_CYCLE_DEADLINE_MS_${venueKey}_${suffix}`
   const venueKeyEnv = `INGEST_CYCLE_DEADLINE_MS_${venueKey}`
-  const networkKey = `INGEST_CYCLE_DEADLINE_MS_${suffix}`
+  const networkKey = `INGEST_CYCLE_DEADLINE_MS_${suffix}` as const
 
-  // Venue keys are read through the config module's prefix reader; the
-  // network and global keys are declared there and read by name.
+  // Venue names are open-ended, so their keys go through the prefix reader; the
+  // network and global keys are declared in src/environment.ts.
   const resolved =
     readDeadlineMs(getPrefixedEnvironmentValue(venueNetworkKey), venueNetworkKey) ??
     readDeadlineMs(getPrefixedEnvironmentValue(venueKeyEnv), venueKeyEnv) ??
-    readDeadlineMs(isDeclaredEnvironmentKey(networkKey) ? getEnvironmentValue(networkKey) : undefined, networkKey) ??
+    readDeadlineMs(getEnvironmentValue(networkKey), networkKey) ??
     readDeadlineMs(getEnvironmentValue('INGEST_CYCLE_DEADLINE_MS'), 'INGEST_CYCLE_DEADLINE_MS') ??
     DEFAULT_CYCLE_DEADLINE_MS
 
