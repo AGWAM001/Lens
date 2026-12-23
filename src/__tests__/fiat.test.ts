@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { buildApp } from '../app'
 import type { FastifyInstance } from 'fastify'
-import { STATIC_FIAT_RATES_AS_OF } from '../routes/fiat'
+import { STATIC_FIAT_RATES_AS_OF, roundFiatPrice } from '../routes/fiat'
 import { pgPool } from '../db'
 import { usdPriceOf } from '../pricing/usdPrice'
 
@@ -333,5 +333,94 @@ describe('Fiat pricing never invents a dollar price (#673)', () => {
     const body = JSON.parse(res.payload)
     expect(body.asset).toBe('XLM')
     expect(usdPriceOf).toHaveBeenCalledWith({ code: 'XLM', issuer: null }, expect.any(String), 1440)
+  })
+})
+
+describe('roundFiatPrice (#892)', () => {
+  it.each([
+    // Less than 1: six significant digits.
+    [0.00003, 0.00003],
+    [0.00016, 0.00016],
+    [0.99999, 0.99999],
+    [0.125, 0.125],
+    [0.1234567, 0.123457],
+    [0.000012345678, 0.0000123457],
+    // 1 or more: four decimals, as before.
+    [1, 1],
+    [1563.5, 1563.5],
+    [1.23456789, 1.2346],
+    [1563.12345, 1563.1235],
+    [0, 0],
+  ])('rounds %s to %s', (price, expected) => {
+    expect(roundFiatPrice(price)).toBe(expected)
+  })
+
+  it('rounds a price of 1 or more exactly as the old four-decimal rounding did', () => {
+    for (const price of [1, 1.00004, 1.00005, 2.5, 19.99995, 1563.5, 1563.123449, 98765.43215, 1e9 + 0.12345]) {
+      expect(roundFiatPrice(price)).toBe(parseFloat(price.toFixed(4)))
+    }
+  })
+
+  it('never turns a positive price into 0', () => {
+    for (const price of [0.00004999, 0.00003, 1e-7, 1e-12, 3.3e-20, Number.MIN_VALUE]) {
+      expect(roundFiatPrice(price)).toBeGreaterThan(0)
+    }
+  })
+
+  it('stays within one part in 100,000 of a price below 1', () => {
+    for (const price of [0.9999994, 0.5, 0.00016, 0.000031415926, 7.777777e-9]) {
+      expect(Math.abs(roundFiatPrice(price) - price) / price).toBeLessThan(1e-5)
+    }
+  })
+})
+
+describe('GET /price/:asset/fiat keeps a small price (#892)', () => {
+  let app: FastifyInstance
+
+  beforeEach(async () => {
+    mockQuery.mockReset()
+    mockUsdPriceOf.mockReset()
+    mockQuery.mockResolvedValue({ rows: [] })
+    app = await buildApp()
+  })
+
+  afterEach(async () => {
+    await app.close()
+  })
+
+  async function fiat(usdPrice: string, currency = 'USD') {
+    mockUsdPriceOf.mockResolvedValue(usdOk({ price: usdPrice }))
+    const res = await app.inject({ method: 'GET', url: `/price/XLM/fiat?currency=${currency}` })
+    expect(res.statusCode).toBe(200)
+    return JSON.parse(res.payload) as { priceInFiat: number; baseUsdPrice: number; fiatPerUsd: number }
+  }
+
+  it('answers 0.00003, not 0, for a dollar price of 0.00003', async () => {
+    const body = await fiat('0.00003')
+    expect(body.priceInFiat).toBe(0.00003)
+    // The two fields of one response agree.
+    expect(body.priceInFiat).toBe(body.baseUsdPrice)
+  })
+
+  it('answers 0.00016, not 0.0002, for a dollar price of 0.00016', async () => {
+    const body = await fiat('0.00016')
+    expect(body.priceInFiat).toBe(0.00016)
+  })
+
+  it('rounds a price of 1 or more to four decimals, as before', async () => {
+    expect((await fiat('1563.5')).priceInFiat).toBe(1563.5)
+    expect((await fiat('1.23456789')).priceInFiat).toBe(1.2346)
+    expect((await fiat('1')).priceInFiat).toBe(1)
+  })
+
+  it('keeps a small price in another currency too', async () => {
+    const body = await fiat('0.00003', 'EUR')
+    expect(body.priceInFiat).toBeGreaterThan(0)
+    expect(body.priceInFiat).toBe(roundFiatPrice(0.00003 * body.fiatPerUsd))
+  })
+
+  it('still sends priceInFiat as a JSON number', async () => {
+    const body = await fiat('0.00003')
+    expect(typeof body.priceInFiat).toBe('number')
   })
 })
