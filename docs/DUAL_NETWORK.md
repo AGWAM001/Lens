@@ -44,14 +44,14 @@ Dependencies: **#113 → #115 → #116 → #117**; #114 before the network selec
 
 | # | Issue | Dep | Status |
 |---|-------|-----|--------|
-| [#113](../../issues/113) | `config.ts` → per-network config map | — | ✅ Code merged (issue still open) |
-| [#114](../../issues/114) | `network` discriminator on all models + Redis prefix | — | ✅ Done |
-| [#115](../../issues/115) | Per-network Horizon/RPC clients across ingesters | #113 | ✅ Done |
-| [#116](../../issues/116) | Per-network Soroswap/Reflector/Aquarius/token-list | #113 | ✅ Done |
-| [#117](../../issues/117) | Launch ingesters per network | #113–#116 | ✅ Done |
-| [#118](../../issues/118) | Network selector on routes + per-request x402 | #114 | ✅ Done |
-| [#119](../../issues/119) | Nightly `pg_dump` backup + [restore runbook](backup-restore.md) | — | ✅ Done |
-| [#120](../../issues/120) | Mainnet deploy guide | the rest | ✅ Done |
+| [#113](https://github.com/Divinity-Labs/Lens/issues/113) | `config.ts` → per-network config map | — | ✅ Code merged (issue still open) |
+| [#114](https://github.com/Divinity-Labs/Lens/issues/114) | `network` discriminator on all models + Redis prefix | — | ✅ Done |
+| [#115](https://github.com/Divinity-Labs/Lens/issues/115) | Per-network Horizon/RPC clients across ingesters | #113 | ✅ Done |
+| [#116](https://github.com/Divinity-Labs/Lens/issues/116) | Per-network Soroswap/Reflector/Aquarius/token-list | #113 | ✅ Done |
+| [#117](https://github.com/Divinity-Labs/Lens/issues/117) | Launch ingesters per network | #113–#116 | ✅ Done |
+| [#118](https://github.com/Divinity-Labs/Lens/issues/118) | Network selector on routes + per-request x402 | #114 | ✅ Done |
+| [#119](https://github.com/Divinity-Labs/Lens/issues/119) | Nightly `pg_dump` backup + [restore runbook](backup-restore.md) | — | ✅ Done |
+| [#120](https://github.com/Divinity-Labs/Lens/issues/120) | Mainnet deploy guide | the rest | ✅ Done |
 
 ## Ops (Render + UptimeRobot + external Postgres)
 
