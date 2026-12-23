@@ -10,7 +10,7 @@
  *
  * So the facts both sides need - name, source, kind, and how "enabled" is
  * decided for a network - live here instead. This module imports only
- * `config` (itself database-free) and types, so the resource can read it, and
+ * `config` and `environment` (both database-free) and types, so the resource can read it, and
  * each adapter takes its `name` / `source` / `kind` / `isEnabled` from its
  * description here rather than restating them. Adding an adapter to
  * `registeredVenues` without a description here fails
