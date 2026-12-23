@@ -60,8 +60,13 @@ routes independently of API-key failures.
 
 `rate_limit_rejections_total` is a counter labelled by the bounded `scope`
 values `key` and `ip`; it counts requests rejected by the per-key or fallback
-IP limiter. Those requests return HTTP 429 and code `PER_KEY_RATE_LIMITED` or
-`IP_RATE_LIMITED`.
+IP limiter. Those requests return HTTP 429 with code `rate_limited`.
+
+The response code is the same in both cases, so a client cannot tell from the
+response which limiter refused it. The two cases are told apart only in the
+metric, by the `scope` label: `key` when the request carried a valid API key
+and went over that key's quota, `ip` when it had no key and went over the
+shared limit for its address.
 
 `global_shed_requests_total` is an unlabeled counter for requests shed by the
 per-instance global ceiling. Those requests return HTTP 503 with code
@@ -114,10 +119,14 @@ So:
   painful to remove one dashboards depend on.
 - **Websocket pairs use fixed buckets.** `ws_clients_total`,
   `ws_messages_sent_total`, `ws_messages_dropped_total` and
-  `ws_clients_dropped_total` retain their `pair` label, but pair-specific
-  subscriptions are recorded as `other`; `*` remains the aggregate across all
-  subscriptions. Arbitrary pair names and issuer addresses stay in fanout state
-  only and cannot create Prometheus series. `ws_buffered_bytes` is aggregate-only
+  `ws_clients_dropped_total` retain their `pair` label. A subscription to a
+  pair this deployment watches (one of `config.pairs`) keeps that pair as its
+  label. A subscription to a pair Lens does not watch is recorded as `other`.
+  `*` remains the aggregate across all subscriptions. So the label can only
+  take the watched pairs, `other` and `*`: arbitrary pair names and issuer
+  addresses sent by clients stay in fanout state only and cannot create
+  Prometheus series (`pairMetricLabel` in
+  [`src/ws/fanout.ts`](../src/ws/fanout.ts)). `ws_buffered_bytes` is aggregate-only
   (`*`): one series per connected client would be unbounded cardinality driven by
   caller-supplied subscription strings. See
   [`websocket-backpressure.md`](websocket-backpressure.md).
@@ -151,8 +160,11 @@ lands in `+Inf` and surfaces as a saturated p99.
 
 ## Registration order
 
-The hook is registered **first** in [`src/index.ts`](../src/index.ts) — ahead of
-the network selector, API-key auth, the rate limiter and x402.
+The hook is registered in `buildApp()` in [`src/app.ts`](../src/app.ts). It is
+not the first plugin there: it comes after CORS, the cache policy, ETag and
+compression. It is the first of the plugins that can refuse a request: it comes
+before the network selector, API-key auth, admin auth, the rate limiter, the
+global ceiling and x402.
 
 This matters. All of those reject requests from an `onRequest` hook, and Fastify
 runs `onRequest` hooks in registration order. Registering the metrics plugin
