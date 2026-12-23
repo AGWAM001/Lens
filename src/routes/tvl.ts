@@ -467,7 +467,8 @@ export async function computeCurrentTvl(network: NetworkName): Promise<TvlRespon
       return result
     })()
     inFlightCurrentTvl.set(network, promise)
-    void promise.finally(() => inFlightCurrentTvl.delete(network))
+    // The callers handle a failure; the promise finally() returns must not reject unhandled.
+    promise.finally(() => inFlightCurrentTvl.delete(network)).catch(() => {})
   }
   return promise
 }
@@ -475,10 +476,9 @@ export async function computeCurrentTvl(network: NetworkName): Promise<TvlRespon
 export async function computeTvlHistory(
   network: NetworkName,
   windowHours: number = 24,
-  intervalMinutes: number = 60,
 ): Promise<TvlHistoryResponse> {
   const ttl = config.cache.tvlTtl
-  const cacheKey = `${network}:${windowHours}:${intervalMinutes}`
+  const cacheKey = `${network}:${windowHours}`
 
   const cached = await getCachedTvlHistory(network, windowHours)
   if (cached) {
@@ -495,12 +495,12 @@ export async function computeTvlHistory(
   let promise = inFlightTvlHistory.get(cacheKey)
   if (!promise) {
     promise = (async () => {
-      const result = await computeTvlHistoryImpl(network, windowHours, intervalMinutes)
+      const result = await computeTvlHistoryImpl(network, windowHours)
       await setCachedTvlHistory(network, windowHours, result, ttl)
       return result
     })()
     inFlightTvlHistory.set(cacheKey, promise)
-    void promise.finally(() => inFlightTvlHistory.delete(cacheKey))
+    promise.finally(() => inFlightTvlHistory.delete(cacheKey)).catch(() => {})
   }
   return promise
 }

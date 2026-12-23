@@ -376,4 +376,40 @@ describe('GraphQL TVL queries share the REST implementation', () => {
     )
     expect(historyCall![1]).toEqual(['testnet', '24'])
   })
+
+  it('computes once for several aliases of the same field in one document', async () => {
+    const current = await gql(app, '{ a: tvl { totalTvlUsd } b: tvl { totalTvlUsd } c: tvl { totalTvlUsd } }')
+    expect(current.errors).toBeUndefined()
+    expect(current.data.b).toEqual(current.data.a)
+    expect(current.data.c).toEqual(current.data.a)
+    const poolReads = mockQuery.mock.calls.filter(([sql]) => String(sql).includes('DISTINCT ON (ps.pool_id)'))
+    expect(poolReads).toHaveLength(1)
+
+    const history = await gql(
+      app,
+      '{ a: tvlHistory { window } b: tvlHistory { window } c: tvlHistory(windowHours: 24) { window } }',
+    )
+    expect(history.errors).toBeUndefined()
+    const historyReads = mockQuery.mock.calls.filter(([sql]) => String(sql).includes("date_trunc('hour'"))
+    expect(historyReads).toHaveLength(1)
+  })
+
+  it('refuses more than five TVL fields in one document before any query runs', async () => {
+    const fields = [1, 2, 3, 4, 5, 6].map(hours => `h${hours}: tvlHistory(windowHours: ${hours}) { window }`)
+    const body = await gql(app, `{ ${fields.join(' ')} }`)
+    expect(body.errors[0].message).toContain('exceeds the maximum of 5 per request')
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
+  it('recovers after a failed computation, without an unhandled rejection', async () => {
+    mockQuery.mockRejectedValue(new Error('connection lost'))
+    for (const url of ['/tvl?network=testnet', '/tvl?network=testnet&history=true']) {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(500)
+    }
+
+    installDatabaseFixture()
+    for (const url of ['/tvl?network=testnet', '/tvl?network=testnet&history=true']) {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200)
+    }
+  })
 })

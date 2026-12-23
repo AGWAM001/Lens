@@ -18,7 +18,7 @@ Lens exposes a high-performance GraphQL API alongside its REST interface, powere
    - [`screener`](#5-screener)
    - [`volumes` and `spreads`](#6-volumes-and-spreads)
    - [`depth`, `impact` and `book`](#7-depth-impact-and-book)
-   - [`tvl` and `tvlHistory`](#7-tvl-and-tvlhistory)
+   - [`tvl` and `tvlHistory`](#8-tvl-and-tvlhistory)
 6. [Live Price Subscriptions (`graphql-transport-ws`)](#live-price-subscriptions-graphql-transport-ws)
    - [Protocol Handshake Walkthrough](#protocol-handshake-walkthrough)
    - [Network Filtering Semantics](#network-filtering-semantics)
@@ -135,8 +135,8 @@ deeper.
 Depth is not cost. Aliases let one document name the same field many times
 without adding depth, so a query such as `a: book(...) b: book(...) ...` could
 otherwise trigger hundreds of Horizon and Postgres round-trips in one request.
-A document may select at most **5** of the costly trade-cost fields (`depth`,
-`impact`, `book`) in total, counting aliases and fields reached through inline
+A document may select at most **5** of the costly fields (`depth`, `impact`,
+`book`, `tvl`, `tvlHistory`) in total, counting aliases and fields reached through inline
 fragments and fragment spreads. A larger document is rejected before any
 resolver runs:
 
@@ -144,7 +144,7 @@ resolver runs:
 {
   "errors": [
     {
-      "message": "Query selects 6 expensive trade-cost fields (depth, impact, book), which exceeds the maximum of 5 per request. Split it into several requests."
+      "message": "Query selects 6 expensive fields (depth, impact, book, tvl, tvlHistory), which exceeds the maximum of 5 per request. Split it into several requests."
     }
   ]
 }
@@ -705,7 +705,69 @@ query TradeCost($amount: Float!) {
       "slippagePct": null,
       "pool": null,
       "excludedPools": []
-### 7. `tvl` and `tvlHistory`
+    }
+  }
+}
+```
+
+A non-positive `amount` fails with `INVALID_INPUT`; a pair this network does not
+watch fails with `PAIR_NOT_FOUND`; a network other than `testnet` or `mainnet`
+fails with `INVALID_INPUT`. These are the same refusals REST gives with 400 and
+404. One difference in transport only: REST answers an unavailable depth with
+HTTP 503, whereas GraphQL returns the same body with `status: "unavailable"`.
+
+#### `impact`
+
+Returns the price-impact ladder (sizes 100, 1,000, 10,000 and the pool's usable
+liquidity, capped by `liquidityFraction`) and the size at which each slippage
+threshold is crossed.
+
+```graphql
+{
+  impact(assetA: "XLM", assetB: "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", thresholds: [1, 5]) {
+    status
+    spotPrice
+    availableLiquidity
+    ladder { size output executionPrice slippagePct }
+    thresholds { thresholdPct crossed size }
+  }
+}
+```
+
+A pool too thin to absorb the smallest standard size reports
+`status: "insufficient_liquidity"` with an empty ladder and no crossed
+thresholds, rather than a fabricated point. A pair with no AMM pool fails with
+`PAIR_NOT_FOUND`, which is where REST answers 404 `unknown_pair`.
+
+#### `book`
+
+The SDEX order book merged with synthetic AMM levels, produced by the same
+`computeBook` function the REST route uses. The REST payload's `provenance`
+object is flattened onto `OrderBook` (`sampledAt`, `sampleCount`, `venues`) so
+the query stays within the depth limit.
+
+```graphql
+{
+  book(assetA: "XLM", assetB: "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", depth: 0.05, step: 0.01) {
+    assetA assetB pairKey network
+    spotPrice spotSource status
+    asks { price size cumulativeSize venues synthetic }
+    bids { price size cumulativeSize venues synthetic }
+    sampleCount
+    venues { venue status sampleCount dataAgeSeconds truncated }
+  }
+}
+```
+
+An empty or unreachable market is reported in `status` (`no_liquidity`,
+`no_levels_in_range`, `partial`, `unavailable`) and in each venue's `status` —
+never as a book of zero-price levels. `depth` outside `[0, 0.5]`, `step` outside
+`[0.001, 0.1]` and an issued asset without its issuer fail with `INVALID_INPUT`
+and the same message REST returns with its 400.
+
+---
+
+### 8. `tvl` and `tvlHistory`
 
 GraphQL counterparts of REST `GET /tvl` and `GET /tvl?history=true`. Both
 resolvers call the REST route's own implementation — `computeCurrentTvl` and
@@ -774,26 +836,6 @@ query CurrentTvl($network: String) {
 }
 ```
 
-A non-positive `amount` fails with `INVALID_INPUT`; a pair this network does not
-watch fails with `PAIR_NOT_FOUND`; a network other than `testnet` or `mainnet`
-fails with `INVALID_INPUT`. These are the same refusals REST gives with 400 and
-404. One difference in transport only: REST answers an unavailable depth with
-HTTP 503, whereas GraphQL returns the same body with `status: "unavailable"`.
-
-#### `impact`
-
-Returns the price-impact ladder (sizes 100, 1,000, 10,000 and the pool's usable
-liquidity, capped by `liquidityFraction`) and the size at which each slippage
-threshold is crossed.
-
-```graphql
-{
-  impact(assetA: "XLM", assetB: "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", thresholds: [1, 5]) {
-    status
-    spotPrice
-    availableLiquidity
-    ladder { size output executionPrice slippagePct }
-    thresholds { thresholdPct crossed size }
 ```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
@@ -827,27 +869,6 @@ curl -s -X POST http://localhost:3002/graphql \
 }
 ```
 
-A pool too thin to absorb the smallest standard size reports
-`status: "insufficient_liquidity"` with an empty ladder and no crossed
-thresholds, rather than a fabricated point. A pair with no AMM pool fails with
-`PAIR_NOT_FOUND`, which is where REST answers 404 `unknown_pair`.
-
-#### `book`
-
-The SDEX order book merged with synthetic AMM levels, produced by the same
-`computeBook` function the REST route uses. The REST payload's `provenance`
-object is flattened onto `OrderBook` (`sampledAt`, `sampleCount`, `venues`) so
-the query stays within the depth limit.
-
-```graphql
-{
-  book(assetA: "XLM", assetB: "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", depth: 0.05, step: 0.01) {
-    assetA assetB pairKey network
-    spotPrice spotSource status
-    asks { price size cumulativeSize venues synthetic }
-    bids { price size cumulativeSize venues synthetic }
-    sampleCount
-    venues { venue status sampleCount dataAgeSeconds truncated }
 #### Example: TVL history
 
 ```graphql
@@ -861,11 +882,6 @@ query TvlHistory($network: String, $windowHours: Int) {
 }
 ```
 
-An empty or unreachable market is reported in `status` (`no_liquidity`,
-`no_levels_in_range`, `partial`, `unavailable`) and in each venue's `status` —
-never as a book of zero-price levels. `depth` outside `[0, 0.5]`, `step` outside
-`[0.001, 0.1]` and an issued asset without its issuer fail with `INVALID_INPUT`
-and the same message REST returns with its 400.
 ```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
