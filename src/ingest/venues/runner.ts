@@ -7,6 +7,7 @@ import { runCycleWithDeadline } from '../cycleDeadline'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import { ingest_cycle_duration_seconds, ingest_errors_total, markIngestSuccess } from '../../metrics'
+import { recordVenueWrite } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:runner')
 
@@ -70,6 +71,7 @@ export async function writeVenuePricePoints(
   if (inserted.length === 0) return
 
   const latest = inserted[inserted.length - 1]
+  recordVenueWrite(latest.source, network)
   const { currentPrice } = setLastPrice(venue, network, pair.pairKey, latest.price)
 
   // Off-chain venues (onChain: false in the registry) must not emit price

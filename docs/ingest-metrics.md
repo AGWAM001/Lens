@@ -24,8 +24,12 @@ nonsense on any deployment with more than one.**
 | `price_points_accepted_total` | Counter | `source`, `network` |
 | `price_points_quarantined_total` | Counter | `source`, `network` |
 | `horizon_rate_limit_remaining` | Gauge | `network` |
+| `venue_last_success_timestamp` | Gauge | `venue`, `network` |
+| `venue_last_write_timestamp` | Gauge | `venue`, `network` |
+| `venue_consecutive_failures` | Gauge | `venue`, `network` |
 
-What the last six count:
+The three `venue_*` gauges have [their own section](#the-venue-heartbeat). What
+the six before them count:
 
 - `ingest_cycle_duration_seconds`: how long one ingestion cycle of a venue
   took. It is observed for a cycle that failed or hit its deadline too.
@@ -42,7 +46,7 @@ What the last six count:
 | `pair` | `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM`, … | The stored `pairKey`, with issuers and with the two sides sorted. See [The `pair` label](#the-pair-label). |
 | `pool` | Horizon liquidity-pool id | Pre-existing label, only on `amm_snapshots_total`. |
 | `source` | `SDEX`, `AMM`, `soroswap_amm`, … | The venue's `source` string, from the finite adapter registry. |
-| `venue` | `SDEX`, `AMM`, … | The name of the ingester loop's adapter, from the same registry. |
+| `venue` | `SDEX`, `AMM`, … | The name of the ingester loop's adapter, from the same registry. On the three `venue_*` gauges it is the `source` string instead, as in `/status`. |
 | `ingester` | the name the ingester was started under | Only on `ingester_restarts_total`. The crash message is not a label. |
 | `category` | `rate_limit`, `timeout`, `other` | Only on `ingest_errors_total`. Chosen from the error message by the runner. |
 
@@ -89,6 +93,27 @@ inserted-only set, so a replay cannot masquerade as a fresh observation.
 
 Both price-point counters are labelled by `source` and `network` only: a pool
 id or pair key per row would make the series count grow with on-chain pools.
+
+## The venue heartbeat
+
+A venue that is down and a venue with no news both stop producing rows. The
+heartbeat in [`src/venueHeartbeat.ts`](../src/venueHeartbeat.ts) tells them
+apart (#219):
+
+- `venue_last_success_timestamp`: the last time the venue was read
+  successfully, with news or without.
+- `venue_last_write_timestamp`: the last time a new row was stored. An
+  unchanged pool stores none, so an old value alone says nothing about health.
+- `venue_consecutive_failures`: polls in a row that failed, back to zero after a
+  successful read. A cycle that Lens abandons at its own deadline is not
+  counted.
+
+`GET /status` shows the same values under `venueHeartbeats`.
+
+The heartbeat reports; it does not decide what a price is made of. A venue is
+left out of the price of a pair as soon as its last read for that pair failed
+(`failedSources` on `/status`), and the price answer names it in
+`excludedVenues`.
 
 ## Why `network` is on all five
 
@@ -140,6 +165,8 @@ Series count is `pairs x networks`:
 - `price_points_accepted_total` and `price_points_quarantined_total` —
   `sources x networks`.
 - `horizon_rate_limit_remaining` — `networks`.
+- `venue_last_success_timestamp`, `venue_last_write_timestamp` and
+  `venue_consecutive_failures` — `venues x networks`.
 
 **Do not add `issuer` to any of these.** It would multiply the series count by
 every distinct token in the config for no gain: `pair` is the `pairKey` and

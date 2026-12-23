@@ -22,6 +22,7 @@ import {
 import { fetchWithTimeout } from '../../fetch'
 import { fetchOk, fetchFailed, type FetchResult } from '../fetchResult'
 import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
+import { recordVenueReadSuccess, recordVenueFailure } from '../../venueHeartbeat'
 
 const log = createLogger('ingester:aquarius')
 
@@ -137,9 +138,13 @@ export async function ingestAquariusPair(
     // #329: record it so the aggregate excludes Aquarius for this pair and
     // /status reports it, instead of the pair silently reading as "no pools".
     recordSourceFailure(AQUARIUS_SOURCE, network, pair.pairKey, fetched.error)
+    // A cycle abandoned on its own deadline (#351) is our timeout, not a poll
+    // the venue failed; lastSuccess keeps ageing, so a hang still shows (#219).
+    if (!signal?.aborted) recordVenueFailure(AQUARIUS_SOURCE, network)
     return
   }
   clearSourceFailure(AQUARIUS_SOURCE, network, pair.pairKey)
+  recordVenueReadSuccess(AQUARIUS_SOURCE, network)
 
   const pools = fetched.data
   if (pools.length === 0) return

@@ -363,6 +363,8 @@ export interface AggregatedPriceNumeric {
   vwap24h: number
   priceChange24h: number | null
   sources: number
+  /** On-chain venues left out of this price because their last read failed (#219, #329). */
+  excludedVenues: string[]
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
   lastObservationAgeSeconds: number | null
@@ -385,6 +387,8 @@ export interface AggregatedPriceString {
   vwap24h: string
   priceChange24h: string | null
   sources: number
+  /** On-chain venues left out of this price because their last read failed (#219, #329). */
+  excludedVenues: string[]
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
   lastObservationAgeSeconds: number | null
@@ -418,6 +422,7 @@ export async function getAggregatedPrice(
   const failedSources = getFailedSources(network, pairKey)
   const failedSet = new Set(failedSources)
   const healthyOnChainSources = onChainSources.filter(s => !failedSet.has(s))
+  const excludedVenues = onChainSources.filter(s => failedSet.has(s))
 
   const [vwap1m, vwap5m, vwap1h, vwap24h, sdexVwap24h, priceChange24h, ammSpotResult, lastTradeResult] = await Promise.all([
     calculateVWAPDetailed(pairKey, 1, network),
@@ -603,6 +608,7 @@ export async function getAggregatedPrice(
       vwap24h: guardStr(vwap24h),
       priceChange24h: priceChange24h.raw,
       sources,
+      excludedVenues,
       confidence,
       lastTradeAgeSeconds,
       lastObservationAgeSeconds,
@@ -626,6 +632,7 @@ export async function getAggregatedPrice(
     vwap24h: guardNum(vwap24h),
     priceChange24h: priceChange24h.num,
     sources,
+    excludedVenues,
     confidence,
     lastTradeAgeSeconds,
     lastObservationAgeSeconds,

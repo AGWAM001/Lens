@@ -34,6 +34,7 @@ export interface AggregatedPrice {
   priceChange24h: number | string | null
   lastUpdated: Date
   sources: number
+  excludedVenues: string[]
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
   newestInputObservedAt: string | null

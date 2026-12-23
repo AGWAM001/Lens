@@ -29,6 +29,7 @@ import { createLogger } from '../../logger'
 import { fetchWithTimeout } from '../../fetch'
 import { fetchOk, fetchFailed, type FetchResult } from '../fetchResult'
 import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
+import { recordVenueReadSuccess, recordVenueWrite, recordVenueFailure } from '../../venueHeartbeat'
 import type { WatchedPair } from '../../types'
 import type { VenueAdapter, VenuePricePoint } from './types'
 import { soroswapVenueDescription } from './descriptions'
@@ -430,7 +431,10 @@ export async function ingestPool(
     if (signal?.aborted) return
 
     const reserves = await _fetchReserves(poolEntry.poolAddress, network)
-    if (!reserves) return
+    if (!reserves) {
+      if (!signal?.aborted) recordVenueFailure(SOROSWAP_SOURCE, network)
+      return
+    }
 
     const [reserve0, reserve1] = reserves
 
@@ -444,8 +448,12 @@ export async function ingestPool(
     }
     if (!token0Address) {
       log.debug({ pool: poolEntry.poolAddress }, 'could not determine token_0; skipping')
+      if (!signal?.aborted) recordVenueFailure(SOROSWAP_SOURCE, network)
       return
     }
+    // The pool was read. Whether it is empty, implausible or unchanged is
+    // decided below and writes no row; the venue is alive either way (#219).
+    recordVenueReadSuccess(SOROSWAP_SOURCE, network)
 
     let reserveA: bigint
     let reserveB: bigint
@@ -543,6 +551,7 @@ export async function ingestPool(
     // a price update only when a new observation was actually stored.
     markIngestSuccess('Soroswap', network)
     if (inserted.length === 0) return
+    recordVenueWrite(SOROSWAP_SOURCE, network)
 
     const trackerKey = pair.pairKey
     setLastPrice('Soroswap', network, trackerKey, spotPrice)
@@ -566,6 +575,7 @@ export async function ingestPool(
     )
   } catch (err) {
     log.error({ pool: poolEntry.poolAddress, err }, 'ingestPool error')
+    if (!signal?.aborted) recordVenueFailure(SOROSWAP_SOURCE, network)
   }
 }
 
@@ -610,6 +620,7 @@ export async function ingestPair(
   if (!fetched.ok) {
     log.warn({ pair: pair.pairKey, err: fetched.error }, 'fetchPoolsFromFactory failed')
     recordSourceFailure(SOROSWAP_SOURCE, network, pair.pairKey, fetched.error)
+    if (!signal?.aborted) recordVenueFailure(SOROSWAP_SOURCE, network)
     return
   }
   clearSourceFailure(SOROSWAP_SOURCE, network, pair.pairKey)
@@ -618,6 +629,7 @@ export async function ingestPair(
 
   if (!poolAddresses.length) {
     log.debug({ pair: pair.pairKey }, 'no pools found; skipping')
+    recordVenueReadSuccess(SOROSWAP_SOURCE, network)
     return
   }
 
@@ -766,11 +778,15 @@ export const soroswapAdapter: VenueAdapter<PoolEntry, [bigint, bigint]> = {
       // #329: without the token list no Soroswap pool can be priced, so the
       // venue has failed for this pair — not answered with nothing.
       recordSourceFailure(SOROSWAP_SOURCE, network, pair.pairKey, fetched.error)
+      if (!signal?.aborted) recordVenueFailure(SOROSWAP_SOURCE, network)
       return
     }
     clearSourceFailure(SOROSWAP_SOURCE, network, pair.pairKey)
     const tokens = fetched.data
-    if (tokens.length === 0) return
+    if (tokens.length === 0) {
+      recordVenueReadSuccess(SOROSWAP_SOURCE, network)
+      return
+    }
     await ingestPair(pair, tokens, netConfig.soroswap.factoryAddress, fetchPoolsFromFactory, network, signal)
   },
 

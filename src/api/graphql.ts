@@ -158,6 +158,8 @@ export const schema = `
     sources: Int!
     confidence: String!
     lastTradeAgeSeconds: Int
+    """On-chain venues left out because their last read failed."""
+    excludedVenues: [String!]!
   }
 
   type RouteInfo {

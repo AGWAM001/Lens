@@ -12,6 +12,7 @@ import { getBestRoute } from '../aggregator/bestRoute'
 import { pgPool } from '../db'
 import { config, getNetworkConfig, activeNetwork, type NetworkName } from '../config'
 import { isAdminConfigured } from './auth'
+import { getAllHeartbeats } from '../venueHeartbeat'
 import '../middleware/network' // declares req.network on the FastifyRequest type
 import {
   statusResponseSchema,
@@ -159,6 +160,9 @@ export async function registerRESTRoutes(app: FastifyInstance) {
           subject: f.subject,
           at: f.at.toISOString(),
         })),
+        // #219: per venue, the last successful read, the last new row and the
+        // failed polls in a row, so a dead venue can be told from a quiet one.
+        venueHeartbeats: getAllHeartbeats().filter(h => h.network === network),
         schema: (() => {
           const cached = getCachedSchemaVerification()
           return cached
