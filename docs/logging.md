@@ -29,8 +29,12 @@ When a venue cycle fails, the runner logs at `error` on the
 With Loki, count failures for one pair over the last hour with:
 
 ```logql
-sum(count_over_time({app="lens"} | json | level="error" | pair="XLM/USDC" [1h]))
+sum(count_over_time({app="lens"} | json | level="error" | pair="USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM" [1h]))
 ```
+
+The `pair` field is the stored pair key: each side with its issuer, the two
+sides sorted. The short name of the pair matches nothing. See
+[The `pair` label](ingest-metrics.md#the-pair-label) for how the key is built.
 
 Background ingestion cycles have no request ID, so the `requestId` field is
 omitted rather than invented.
