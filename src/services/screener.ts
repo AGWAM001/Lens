@@ -197,7 +197,7 @@ export async function runScreener(opts: {
           ELSE 0 
         END AS change_24h
       FROM price_aggregates
-      WHERE network = $1 AND window = '24h'
+      WHERE network = $1 AND "window" = '24h'
       ORDER BY pair_key, bucket DESC
     ),
     screener_data AS (

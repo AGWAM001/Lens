@@ -314,12 +314,13 @@ export async function registerRESTRoutes(app: FastifyInstance) {
         reply.header('x-decimal-format', 'string')
       }
 
+      // "window" is a reserved word in Postgres: unquoted it is a syntax error.
       const result = await pgPool.query(
-        `SELECT bucket, window, vwap::numeric, sdex_vwap::numeric, amm_vwap::numeric,
+        `SELECT bucket, "window", vwap::numeric, sdex_vwap::numeric, amm_vwap::numeric,
                 volume::numeric, trade_count, open_price::numeric, close_price::numeric,
                 high_price::numeric, low_price::numeric
          FROM price_aggregates
-         WHERE pair_key = $1 AND window = $2 AND network = $3
+         WHERE pair_key = $1 AND "window" = $2 AND network = $3
          ORDER BY bucket DESC
          LIMIT $4`,
         [pairKey, window, network, limit]

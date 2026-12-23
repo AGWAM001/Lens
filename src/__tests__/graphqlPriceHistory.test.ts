@@ -339,7 +339,7 @@ describe('GraphQL getPriceHistory network scoping and validation (Issue #679)', 
     expect(json.errors).toBeUndefined()
     expect(mockQuery).toHaveBeenCalledOnce()
     const [sql, params] = mockQuery.mock.calls[0]
-    expect(sql).toContain('pair_key = $1 AND window = $2 AND network = $3')
+    expect(sql).toContain('pair_key = $1 AND "window" = $2 AND network = $3')
     expect(params).toEqual([USDC_PAIR_KEY, '1h', 'testnet', 100])
   })
 

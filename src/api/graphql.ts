@@ -1234,7 +1234,8 @@ export const resolvers = {
           { code: 'PAIR_NOT_FOUND' },
         )
       }
-      const conditions: string[] = ['pair_key = $1', 'window = $2', 'network = $3']
+      // "window" is a reserved word in Postgres: unquoted it is a syntax error.
+      const conditions: string[] = ['pair_key = $1', '"window" = $2', 'network = $3']
       const params: any[] = [pair.pairKey, window, net]
 
       if (fromDate) {
@@ -1251,7 +1252,7 @@ export const resolvers = {
       const limitParam = `$${params.length}`
 
       const result = await pgPool.query(
-        `SELECT bucket, window, vwap, sdex_vwap, amm_vwap,
+        `SELECT bucket, "window", vwap, sdex_vwap, amm_vwap,
                 volume, trade_count, open_price, close_price,
                 high_price, low_price
          FROM price_aggregates
