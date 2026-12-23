@@ -191,7 +191,7 @@ Composite pricing metrics aggregated across SDEX and AMM venues.
 |---|---|---|
 | `assetA` | `String!` | First asset symbol or asset ID (`XLM` or `CODE:ISSUER`). |
 | `assetB` | `String!` | Second asset symbol or asset ID. |
-| `pairKey` | `String!` | Canonical alphabetically-sorted pair key (e.g. `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRE34K4KZVN/XLM`). |
+| `pairKey` | `String!` | Canonical alphabetically-sorted pair key (e.g. `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM`). |
 | `price` | `Float!` | Volume-weighted aggregated price across all active venues. |
 | `sdexPrice` | `Float!` | Mid-market price derived strictly from the SDEX order book. |
 | `ammPrice` | `Float!` | Spot price derived from AMM liquidity pool reserve ratios. |
@@ -244,7 +244,7 @@ Payload delivered on every real-time subscription event.
 
 | Field | Type | Description |
 |---|---|---|
-| `pair` | `String!` | Canonical pair key (e.g. `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRE34K4KZVN/XLM` or `XLM/USDC`). |
+| `pair` | `String!` | Canonical pair key (e.g. `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM` or `XLM/USDC`). |
 | `price` | `Float!` | Latest recorded trade or reserve spot price. |
 | `ts` | `String!` | ISO-8601 timestamp of trade execution or ingestion. |
 | `network` | `String!` | Network of origin: `"testnet"` or `"mainnet"`. |
@@ -296,7 +296,9 @@ point is a `String`.
 
 ## Queries & Runnable Examples
 
-All examples below can be executed directly against a running Lens instance. Canonical asset representations use standard Stellar format: native lumens as `XLM` or `native`, and issued assets as `CODE:ISSUER` (for example, Circle USDC on Stellar mainnet: `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRR34K4KZVN`)`.
+All examples below can be executed directly against a running Lens instance. Canonical asset representations use standard Stellar format: native lumens as `XLM` or `native`, and issued assets as `CODE:ISSUER` (for example, Circle USDC on Stellar mainnet: `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN`).
+
+That address is the **mainnet** USDC issuer, and the examples use it. To run them as written, the server must run with `STELLAR_NETWORK=mainnet` and must watch the XLM and USDC pair, which is in the default mainnet pairs. On another network, or without that pair, the same query answers with a "not tracked" error; put in an asset your server watches.
 
 ### 1. `getPrice`
 
@@ -324,17 +326,17 @@ query GetAssetPrice($assetA: String!, $assetB: String!) {
 ```
 
 #### Runnable `curl` Command
-[```bash
+```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
   -d '{
     "query": "query GetAssetPrice($assetA: String!, $assetB: String!) { getPrice(assetA: $assetA, assetB: $assetB) { assetA assetB pairKey price sdexPrice ammPrice bestRoute volume24h vwap1h vwap24h priceChange24h lastUpdated confidence } }",
     "variables": {
       "assetA": "XLM",
-      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPPRE34K4KZVN"
+      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
     }
   }'
-```]
+```
 
 #### Example Response
 ```json
@@ -342,8 +344,8 @@ curl -s -X POST http://localhost:3002/graphql \
   "data": {
     "getPrice": {
       "assetA": "XLM",
-      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPPRE34K4KZVN",
-      "pairKey": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRE34K4KZVN/XLM",
+      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+      "pairKey": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM",
       "price": 0.1245,
       "sdexPrice": 0.1244,
       "ammPrice": 0.1246,
@@ -380,18 +382,18 @@ query GetBestExecutionRoute($assetA: String!, $assetB: String!, $amount: Float!)
 ```
 
 #### Runnable `curl` Command
-[```bash
+```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
   -d '{
     "query": "query GetBestExecutionRoute($assetA: String!, $assetB: String!, $amount: Float!) { getBestRoute(assetA: $assetA, assetB: $assetB, amount: $amount) { route sdexPrice ammPrice estimatedOutput slippagePct recommendation } }",
     "variables": {
       "assetA": "XLM",
-      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRR34K4KZVN",
+      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
       "amount": 10000.0
     }
   }'
-```]
+```
 
 #### Example Response
 ```json
@@ -437,21 +439,21 @@ query GetPairHistory($assetA: String!, $assetB: String!, $window: String!, $from
 ```
 
 #### Runnable `curl` Command
-[```bash
+```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
   -d '{
     "query": "query GetPairHistory($assetA: String!, $assetB: String!, $window: String!, $from: String, $to: String, $limit: Int) { getPriceHistory(assetA: $assetA, assetB: $assetB, window: $window, from: $from, to: $to, limit: $limit) { bucket window vwap sdexVwap ammVwap volume tradeCount open close high low } }",
     "variables": {
       "assetA": "XLM",
-      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRE34K4KZVN",
+      "assetB": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
       "window": "1h",
       "from": "2026-10-16T00:00:00.000Z",
       "to": "2026-10-17T00:00:00.000Z",
       "limit": 5
     }
   }'
-```]
+```
 
 #### Example Response
 ```json
@@ -490,21 +492,20 @@ query {
 ```
 
 #### Runnable `curl` Command
-[```bash
+```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
   -d '{
     "query": "query { listPairs }"
   }'
-```]
+```
 
 #### Example Response
 ```json
 {
   "data": {
     "listPairs": [
-      "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRE34K4KZVN/XLM",
-      "AQU:XLM:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPRE34K4KZVN"
+      "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM"
     ]
   }
 }
@@ -556,7 +557,7 @@ query ScreenPairs($filters: ScreenerFilters, $sortBy: String, $limit: Int) {
 ```
 
 #### Runnable `curl` Command
-[```bash
+```bash
 curl -s -X POST http://localhost:3002/graphql \
   -H "Content-Type: application/json" \
   -d '{
@@ -567,7 +568,7 @@ curl -s -X POST http://localhost:3002/graphql \
       "limit": 5
     }
   }'
-```]
+```
 
 #### Example Response
 ```json
@@ -953,7 +954,7 @@ ws.on('message', (raw) => {
       type: 'subscribe',
       payload: {
         query: `subscription PriceUpdates($pair: String!) { priceUpdated(pair: $pair) { pair price ts network } }`,
-        variables: { pair: 'USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPPRE34K4KZVN/XLM' },
+        variables: { pair: 'USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM' },
       },
     }));
   } else if (msg.type === 'data') {
@@ -974,7 +975,7 @@ const client = createClient({
 });
 
 const unsubscribe = client.subscribe(
-  { query: `subscription PriceUpdates($pair: String!) { priceUpdated(pair: $pair) { pair price ts network } }`, variables: { pair: 'USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPPPPRE34K4KZVN/XLM' } },
+  { query: `subscription PriceUpdates($pair: String!) { priceUpdated(pair: $pair) { pair price ts network } }`, variables: { pair: 'USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM' } },
   { next: (data) => console.log('price update', data), error: console.error, complete: () => console.log('done') },
 );
 
