@@ -110,7 +110,7 @@ shows a key value, a real account address or a real host.
 
 ## Tools
 
-The server can advertise eight tools. Which ones a given process actually
+The server can advertise ten tools. Which ones a given process actually
 advertises depends on what its host wired up, so the last column matters:
 
 | Tool | What it does | Spends? | When it appears |
@@ -123,9 +123,11 @@ advertises depends on what its host wired up, so the last column matters:
 | `lens_list_pairs` | Lists the pairs watched on one network, one bounded page at a time, each with its latest price and the issuer of both assets in full. Takes an optional `network`, `limit` and `cursor`. | No | Only when the host supplies Lens data. `run.ts` does not, so the example does not advertise it |
 | `lens_get_pools` | Lists AMM pools with their newest reserves, spot price and fee. Takes an optional `network`, `limit` and `cursor`. | No | Only when the host supplies Lens data. `run.ts` does not, so the example does not advertise it |
 | `lens_screen_pairs` | Ranks watched pairs by volume, 24h change, price or liquidity, with filters for each. Takes an optional `network`, `limit`, `cursor` and filter arguments. | No | Only when the host supplies Lens data. `run.ts` does not, so the example does not advertise it |
+| `lens_get_volumes` | How much of one asset was traded, per venue, with the share of each venue and how concentrated the trading is. Takes a required `asset` (a bare code such as `XLM` or `USDC`, not `CODE:ISSUER`; the answer covers every issuer of that code), an optional `window` (`24h`, `7d` or `30d`; `24h` by default) and an optional `network` (`testnet` or `mainnet`). | No | Only when the host supplies Lens market data. `run.ts` does not, so the example does not advertise it |
+| `lens_get_spreads` | How tight the market of one asset is, per venue and pair, tightest first. The spread is the range of traded prices in the window, not the gap at the top of an order book. Takes a required `asset` (a bare code such as `XLM` or `USDC`, not `CODE:ISSUER`), an optional `window` (`5m`, `15m`, `1h` or `24h`; `5m` by default) and an optional `network`. | No | Only when the host supplies Lens market data. `run.ts` does not, so the example does not advertise it |
 
 So a client connected to `npm run mcp:server` as shipped sees exactly three
-tools: `bazaar_search`, `paid_call` and `payment_budget`. The five `lens_*`
+tools: `bazaar_search`, `paid_call` and `payment_budget`. The seven `lens_*`
 tools appear in a host process that passes Lens's own data into
 `BazaarMcpServer` (see `src/mcp/server.ts`); the tool list, schemas and
 error codes are the same over stdio and HTTP.
