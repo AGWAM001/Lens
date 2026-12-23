@@ -549,8 +549,12 @@ paths:
       summary: Get on-chain vs CEX price premium and spread
       description: >-
         Returns the on-chain price, the best CEX price, the spread in basis
-        points, both sources, and both timestamps. Refuses to answer with a 400
-        when either side is older than the configured staleness bound.
+        points, both sources, and both timestamps, quoted in the requested
+        direction: asking for the pair reversed inverts both prices and the
+        spread sign follows. A pair that is not watched is a 404
+        (`unwatched_pair`); refuses to answer with a 400 when a watched
+        pair's either side is missing or older than the configured
+        staleness bound.
       security: []
       parameters:
         - name: assetA
@@ -578,6 +582,12 @@ paths:
                 $ref: '#/components/schemas/PremiumResponse'
         '400':
           description: Stale price data or unrecognised network
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PremiumErrorResponse'
+        '404':
+          description: Pair is not watched on the requested network (`unwatched_pair`)
           content:
             application/json:
               schema:
@@ -5762,12 +5772,18 @@ components:
 
     PremiumResponse:
       type: object
-      required: [assetA, assetB, network, onChain, cex, spreadBps]
+      required: [assetA, assetB, pairKey, network, onChain, cex, spreadBps]
       properties:
         assetA:
           type: string
         assetB:
           type: string
+        pairKey:
+          type: string
+          description: >-
+            The resolved watched pair's key. Prices are quoted in the
+            requested direction (assetB per assetA); a request opposite the
+            pair's configured order returns both prices inverted.
         network:
           type: string
         onChain:

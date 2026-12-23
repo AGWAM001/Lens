@@ -170,7 +170,7 @@ export interface paths {
         };
         /**
          * Get on-chain vs CEX price premium and spread
-         * @description Returns the on-chain price, the best CEX price, the spread in basis points, both sources, and both timestamps. Refuses to answer with a 400 when either side is older than the configured staleness bound.
+         * @description Returns the on-chain price, the best CEX price, the spread in basis points, both sources, and both timestamps, quoted in the requested direction: asking for the pair reversed inverts both prices and the spread sign follows. A pair that is not watched is a 404 (`unwatched_pair`); refuses to answer with a 400 when a watched pair's either side is missing or older than the configured staleness bound.
          */
         get: operations["getPremium"];
         put?: never;
@@ -2089,6 +2089,8 @@ export interface components {
         PremiumResponse: {
             assetA: string;
             assetB: string;
+            /** @description The resolved watched pair's key. Prices are quoted in the requested direction (assetB per assetA); a request opposite the pair's configured order returns both prices inverted. */
+            pairKey: string;
             network: string;
             onChain: components["schemas"]["PremiumPricePoint"];
             cex: components["schemas"]["PremiumPricePoint"];
@@ -2678,6 +2680,15 @@ export interface operations {
             };
             /** @description Stale price data or unrecognised network */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PremiumErrorResponse"];
+                };
+            };
+            /** @description Pair is not watched on the requested network (`unwatched_pair`) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

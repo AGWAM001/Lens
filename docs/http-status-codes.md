@@ -26,6 +26,7 @@ This document defines the consistent rules for HTTP status codes across all Lens
 | `GET /price/:assetA/:assetB/route` | Pair not watched on the requested network |
 | `GET /price/:assetA/:assetB/depth` | Pair not watched on the requested network |
 | `GET /benchmark/:asset` | Pair not watched on the requested network |
+| `GET /premium/:assetA/:assetB` | Pair not watched on the requested network (`unwatched_pair`); a watched pair with missing/stale prices is 400 `STALE_DATA` instead |
 | `DELETE /admin/keys/:id` | API key ID not found |
 | `DELETE /webhooks/:id` | Already 204 (idempotent deletion) |
 
