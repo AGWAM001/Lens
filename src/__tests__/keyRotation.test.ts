@@ -148,6 +148,33 @@ describe('Issue #501: Key Rotation (POST /admin/keys/:id/rotate)', () => {
     )
   })
 
+  it('gives the replacement key the default lifetime, and changes nothing when the setting is bad (#499)', async () => {
+    mockFindUnique.mockResolvedValue({ id: 'old-key-uuid', label: 'acme', hash: 'old-hash', revokedAt: null, expiresAt: null })
+    mockUpdate.mockResolvedValue({})
+    mockCreate.mockImplementation(async ({ data }: any) => ({ id: 'new-key-uuid', ...data, createdAt: new Date() }))
+    mockRedisGet.mockResolvedValue(null)
+
+    const app = Fastify()
+    await app.register(registerAdminRoutes)
+    const rotate = () => app.inject({
+      method: 'POST',
+      url: '/admin/keys/old-key-uuid/rotate',
+      headers: { 'x-admin-token': 'admin-secret-token' },
+      payload: {},
+    })
+
+    process.env.API_KEY_DEFAULT_LIFETIME_DAYS = 'soon'
+    expect((await rotate()).statusCode).toBe(500)
+    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(mockCreate).not.toHaveBeenCalled()
+
+    process.env.API_KEY_DEFAULT_LIFETIME_DAYS = '30'
+    const before = Date.now()
+    const res = await rotate()
+    expect(res.statusCode).toBe(201)
+    expect(new Date(res.json().expiresAt).getTime()).toBeGreaterThanOrEqual(before + 30 * 86_400_000)
+  })
+
   it('both keys work during overlap, and the old one fails after overlap window ends', async () => {
     const oldPlainKey = 'lens_old_key_during_overlap_1234567890123'
     const newPlainKey = 'lens_new_key_during_overlap_1234567890123'
