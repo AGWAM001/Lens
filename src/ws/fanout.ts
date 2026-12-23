@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { redis } from '../redis'
-import { activeNetwork, config, type NetworkName } from '../config'
+import { activeNetwork, config, getEnvironmentValue, type NetworkName } from '../config'
 import { priceEmitter, PRICE_PUBLISHED, type PricePublishedEvent } from '../events'
 import { Gauge, Counter } from 'prom-client'
 import { register } from '../metrics'
@@ -70,7 +70,7 @@ interface RedisPriceEnvelope extends PricePublishedEvent {
 }
 
 function envInt(name: string, fallback: number): number {
-  const raw = Number(process.env[name])
+  const raw = Number(getEnvironmentValue(name))
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback
 }
 

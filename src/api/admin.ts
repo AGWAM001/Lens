@@ -12,6 +12,7 @@ import {
 } from './auth'
 import { defaultKeyExpiry } from './keyLifetime'
 import { copyUsageHistory } from '../x402/metering'
+import { getEnvironment } from '../config'
 
 import { apiError } from '../errors'
 /** Generates a new opaque API key with a recognizable `lens_` prefix. */
@@ -324,7 +325,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         return reply.status(400).send(apiError('invalid_parameter', 'Cannot rotate a revoked API key'))
       }
 
-      const defaultOverlap = parseInt(process.env.KEY_ROTATION_OVERLAP_HOURS ?? '24', 10) || 24
+      const defaultOverlap = parseInt(getEnvironment().KEY_ROTATION_OVERLAP_HOURS ?? '24', 10) || 24
       const overlapHours =
         req.body?.overlapHours !== undefined &&
         Number.isFinite(req.body.overlapHours) &&

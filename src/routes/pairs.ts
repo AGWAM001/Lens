@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { getActivePairs, parseAssetStr, makePairKey, registerPair, persistPair, hasPair } from '../pairsRegistry'
 import { pgPool } from '../db'
-import { activeNetwork, type NetworkName } from '../config'
+import { activeNetwork, getEnvironment, type NetworkName } from '../config'
 import type { AssetId, WatchedPair } from '../types'
 import {
   PAIRS_DEFAULT_LIMIT,
@@ -126,7 +126,7 @@ export async function listPairs(
 
 /** Route-level write gate, independent of the optional global API-key hook. */
 async function requirePairAdmin(req: FastifyRequest, reply: FastifyReply) {
-  const expected = process.env.ADMIN_API_KEY
+  const expected = getEnvironment().ADMIN_API_KEY
   const supplied = req.headers['x-admin-key'] ?? req.headers['authorization']?.replace(/^Bearer /, '')
   const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest()
   if (!expected || typeof supplied !== 'string' ||
