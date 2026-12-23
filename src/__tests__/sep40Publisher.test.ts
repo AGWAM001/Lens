@@ -292,7 +292,7 @@ describe('runPublicationCycle', () => {
     expect(row.txHash).toBe('txhash-1')
   })
 
-  it('audits a failed write with the number it tried to publish (#756)', async () => {
+  it('audits a failed write with the number it tried to publish', async () => {
     const { feed, calls } = fakeFeed({
       reportError: new FeedWriteError('contract rejected the report: NotNewer', 'txhash-failed'),
     })
