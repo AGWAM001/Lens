@@ -18,15 +18,63 @@ nonsense on any deployment with more than one.**
 | `price_points_duplicate_total` | Counter | `source`, `network` |
 | `last_trade_timestamp` | Gauge | `pair`, `network` |
 | `ingest_last_success_timestamp` | Gauge | `venue`, `network` |
+| `ingest_cycle_duration_seconds` | Histogram | `venue`, `network` |
+| `ingest_errors_total` | Counter | `venue`, `network`, `category` |
+| `ingester_restarts_total` | Counter | `ingester`, `network` |
+| `price_points_accepted_total` | Counter | `source`, `network` |
+| `price_points_quarantined_total` | Counter | `source`, `network` |
+| `horizon_rate_limit_remaining` | Gauge | `network` |
+
+What the last six count:
+
+- `ingest_cycle_duration_seconds`: how long one ingestion cycle of a venue
+  took. It is observed for a cycle that failed or hit its deadline too.
+- `ingest_errors_total`: ingestion cycles that failed.
+- `ingester_restarts_total`: times an ingester crashed and was restarted.
+- `price_points_accepted_total` and `price_points_quarantined_total`: price
+  points that passed, or were set aside by, the plausibility checks at ingest.
+- `horizon_rate_limit_remaining`: requests left in Horizon's current
+  rate-limit window, as Horizon last reported it.
 
 | Label | Values | Notes |
 | --- | --- | --- |
 | `network` | `testnet`, `mainnet` | The `NetworkName` of the ingester loop that produced the sample, not the process-wide `STELLAR_NETWORK`. |
-| `pair` | `XLM/USDC`, … | The `pairKey` already used everywhere else in Lens. |
+| `pair` | `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM`, … | The stored `pairKey`, with issuers and with the two sides sorted. See [The `pair` label](#the-pair-label). |
 | `pool` | Horizon liquidity-pool id | Pre-existing label, only on `amm_snapshots_total`. |
 | `source` | `SDEX`, `AMM`, `soroswap_amm`, … | The venue's `source` string, from the finite adapter registry. |
+| `venue` | `SDEX`, `AMM`, … | The name of the ingester loop's adapter, from the same registry. |
+| `ingester` | the name the ingester was started under | Only on `ingester_restarts_total`. The crash message is not a label. |
+| `category` | `rate_limit`, `timeout`, `other` | Only on `ingest_errors_total`. Chosen from the error message by the runner. |
 
 All of these are also emitted with the registry-wide `app="lens"` default label.
+
+## The `pair` label
+
+The `pair` label holds the stored pair key, not the short name of the pair. A
+query that selects the short name matches no series, and the empty graph looks
+as if ingestion had stopped.
+
+The key is built by `makePairKey` in [`src/config.ts`](../src/config.ts):
+
+1. Each side is written as `CODE:ISSUER`. The native asset has no issuer, so
+   it is only `XLM`.
+2. The two sides are sorted as text and joined with `/`. The order in which
+   the pair was configured does not matter.
+
+So the pair of XLM and the mainnet USDC is one key, with USDC first because
+`U` sorts before `X`:
+
+```
+USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM
+```
+
+The issuer is part of the key, so the same pair has another key on testnet,
+where USDC has another issuer. To see the keys your deployment really exports,
+ask Prometheus for them:
+
+```promql
+count by (pair, network) (last_trade_timestamp)
+```
 
 ## Liveness versus new data
 
@@ -83,7 +131,15 @@ Series count is `pairs x networks`:
 - `price_snapshots_total` — `networks`. One series per network, full stop.
 - `price_points_inserted_total` and `price_points_duplicate_total` —
   `sources x networks`, bounded by the venue registry.
-- `ingest_last_success_timestamp` — `venues x networks`, likewise bounded.
+- `ingest_last_success_timestamp`, `ingest_cycle_duration_seconds` —
+  `venues x networks`, likewise bounded. The histogram has that many series
+  per bucket.
+- `ingest_errors_total` — `venues x networks x 3`: `category` has three
+  fixed values.
+- `ingester_restarts_total` — `ingesters x networks`.
+- `price_points_accepted_total` and `price_points_quarantined_total` —
+  `sources x networks`.
+- `horizon_rate_limit_remaining` — `networks`.
 
 **Do not add `issuer` to any of these.** It would multiply the series count by
 every distinct token in the config for no gain: `pair` is the `pairKey` and
@@ -107,13 +163,13 @@ to remove one dashboards have come to depend on.
 sum(rate(trades_ingested_total[5m])) by (network)
 
 # Ingest rate for one pair, split by network
-sum(rate(trades_ingested_total{pair="XLM/USDC"}[5m])) by (network)
+sum(rate(trades_ingested_total{pair="USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM"}[5m])) by (network)
 
 # How stale is the feed, per network? (seconds since the last trade)
 time() - last_trade_timestamp
 
 # Staleness for one pair on one network
-time() - last_trade_timestamp{pair="XLM/USDC", network="mainnet"}
+time() - last_trade_timestamp{pair="USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM", network="mainnet"}
 
 # Pairs that have gone quiet in the last 15 minutes
 time() - last_trade_timestamp > 900
@@ -238,10 +294,10 @@ not hidden behind a retry loop.
 
 Series count is `jobs x networks`:
 
-- `job_runs_total` — `jobs x networks x outcomes`. Seven jobs, two
-  networks, two outcomes: at most 28 series.
+- `job_runs_total` — `jobs x networks x outcomes`. Eight jobs, two
+  networks, two outcomes: at most 32 series.
 - `job_duration_seconds`, `job_last_success_timestamp`,
-  `job_rows_deleted_total` — `jobs x networks`: at most 14 series each.
+  `job_rows_deleted_total` — `jobs x networks`: at most 16 series each.
 
 **Do not add `pair` or `pool` to any of these.** Both are unbounded in
 principle — pairs come from configuration and pools are discovered from
