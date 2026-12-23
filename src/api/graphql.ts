@@ -1328,8 +1328,7 @@ export const resolvers = {
       const comparison = await compareOracles(
         asset.toUpperCase(),
         (network ?? activeNetwork) as NetworkName,
-        oracleAdapters,
-        { persist: false }
+        oracleAdapters
       )
       if (!comparison) return null
       return {

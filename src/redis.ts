@@ -122,26 +122,25 @@ export async function setCachedAsset(
   data: object,
   ttlSeconds: number
 ): Promise<void> {
+  await writeCache('asset', `lens:${network}:asset:${assetKey}`, data, ttlSeconds)
+
+  const hasGoodVerification =
+    'verified' in data &&
+    data.verified === true &&
+    'verification' in data &&
+    typeof data.verification === 'object' &&
+    data.verification !== null &&
+    (!('checkComplete' in data.verification) || data.verification.checkComplete !== false)
+  if (!hasGoodVerification) return
   try {
-    const serialized = JSON.stringify(data)
-    await redis.set(`lens:${network}:asset:${assetKey}`, serialized, 'EX', ttlSeconds)
-    const hasGoodVerification =
-      'verified' in data &&
-      data.verified === true &&
-      'verification' in data &&
-      typeof data.verification === 'object' &&
-      data.verification !== null &&
-      (!('checkComplete' in data.verification) || data.verification.checkComplete !== false)
-    if (hasGoodVerification) {
-      await redis.set(
-        `lens:${network}:asset:last-good:${assetKey}`,
-        serialized,
-        'EX',
-        Math.max(1, ttlSeconds * 2)
-      )
-    }
+    await redis.set(
+      `lens:${network}:asset:last-good:${assetKey}`,
+      JSON.stringify(data),
+      'EX',
+      Math.max(1, ttlSeconds * 2)
+    )
   } catch {
-    // Redis cache miss is non-fatal
+    // Without the last-good copy a later outage is only answered as incomplete.
   }
 }
 
