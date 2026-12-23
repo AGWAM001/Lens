@@ -248,7 +248,7 @@ export async function ingestPoolTrades(
         )
         const rec = latestTradeData._embedded?.records?.[0]
         if (rec?.paging_token) {
-          cursor = rec.paging_token
+          cursor = String(rec.paging_token)
         }
       } catch (err) {
         log.warn({ poolId: pool.id, network, err }, 'failed to resolve "now" trade paging_token, using "now"')
