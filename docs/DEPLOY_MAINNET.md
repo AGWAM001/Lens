@@ -105,7 +105,7 @@ Lens is an indexer that must keep ingesting, you need a keep-alive:
 
 Lens is an aggregator, so the DB is also re-derivable by re-ingesting from
 chain — but a nightly `pg_dump` makes restores fast. See the
-[backup & restore runbook](../../issues/119) (L053) for the nightly `pg_dump`
+[backup & restore runbook](backup-restore.md) (L053) for the nightly `pg_dump`
 workflow and restore procedure.
 
 ## Running testnet + mainnet side-by-side
@@ -166,4 +166,4 @@ ADMIN_TOKEN=change-me
 
 - [`docs/DUAL_NETWORK.md`](./DUAL_NETWORK.md) — dual-network architecture
 - [`docs/architecture.md`](./architecture.md) — system overview
-- [Backup & restore runbook](../../issues/119) — nightly `pg_dump` workflow (L053)
+- [Backup & restore runbook](backup-restore.md) — nightly `pg_dump` workflow (L053)

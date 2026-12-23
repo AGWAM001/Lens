@@ -137,3 +137,81 @@ describe('Best-rate route network selection (GET /rates/:asset, #668)', () => {
     expect(await networkFor('/rates/USDC?network=testnet', { 'x-network': 'mainnet' })).toEqual({ body: 'testnet', db: 'testnet' })
   })
 })
+
+/**
+ * #902: a bad `limit` was answered with the bare zod message, such as
+ * "Too big: expected number to be <=1000", which does not say which parameter.
+ */
+describe('GET /rates names the parameter it refuses (#902)', () => {
+  beforeEach(() => {
+    mockGetLatestLendingRates.mockReset()
+    mockGetLatestLendingRates.mockResolvedValue(mockRates)
+    mockQuery.mockReset()
+  })
+
+  async function get(url: string) {
+    const app = await buildTestApp()
+    const res = await app.inject({ method: 'GET', url })
+    await app.close()
+    return res
+  }
+
+  it.each([
+    ['above the maximum', 'limit=5000'],
+    ['just above the maximum', 'limit=1001'],
+    ['zero', 'limit=0'],
+    ['negative', 'limit=-5'],
+    ['not a whole number', 'limit=1.5'],
+    ['not a number', 'limit=abc'],
+  ])('refuses a limit that is %s, and says "limit"', async (_name, query) => {
+    const res = await get(`/rates?${query}`)
+
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('invalid_parameter')
+    expect(res.json().error).toMatch(/^Invalid limit: /)
+    expect(Object.keys(res.json()).sort()).toEqual(['code', 'error'])
+  })
+
+  it('keeps what zod says after the name', async () => {
+    const res = await get('/rates?limit=5000')
+    expect(res.json()).toEqual({
+      error: 'Invalid limit: Too big: expected number to be <=1000',
+      code: 'invalid_parameter',
+    })
+  })
+
+  it('names limit when asset and poolId were sent too', async () => {
+    const res = await get('/rates?asset=USDC&poolId=CAJJ&limit=5000')
+
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toMatch(/^Invalid limit: /)
+    expect(res.json().error).not.toMatch(/asset|poolId/)
+  })
+
+  it.each(['limit=5000', 'limit=0', 'limit=1.5', 'limit=abc'])(
+    'does not ask the database when %s is refused',
+    async query => {
+      const res = await get(`/rates?${query}`)
+
+      expect(res.statusCode).toBe(400)
+      expect(mockGetLatestLendingRates).not.toHaveBeenCalled()
+      expect(mockQuery).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['the maximum', 'limit=1000', 1000],
+    ['the minimum', 'limit=1', 1],
+    ['no limit, which is 100', '', 100],
+  ])('still accepts %s', async (_name, query, expected) => {
+    const res = await get(`/rates?${query}`)
+
+    expect(res.statusCode).toBe(200)
+    expect(mockGetLatestLendingRates).toHaveBeenCalledTimes(1)
+    expect(mockGetLatestLendingRates.mock.calls[0][1]).toEqual({
+      asset: undefined,
+      poolId: undefined,
+      limit: expected,
+    })
+  })
+})
