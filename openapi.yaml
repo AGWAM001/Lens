@@ -3939,6 +3939,10 @@ components:
         lastTradeAgeSeconds:
           type: integer
           nullable: true
+        lastObservationAgeSeconds:
+          type: integer
+          nullable: true
+          description: Age of the newest observation of any kind, pool snapshots included. Only lastTradeAgeSeconds decides stale.
         newestInputObservedAt:
           type: string
           format: date-time
@@ -3952,7 +3956,7 @@ components:
           description: Configured staleness threshold in seconds for this response.
         stale:
           type: boolean
-          description: True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds.
+          description: True if the last real trade is at least stalenessThresholdSeconds old, or if the pair has observations but no real trade.
 
     RouteHop:
       type: object
@@ -5900,13 +5904,16 @@ components:
           example: https://circle.com/.well-known/stellar.toml
         verification:
           type: object
-          required: [status, verified, checkedAt, tomlUrl]
+          required: [status, verified, checkComplete, checkedAt, tomlUrl]
           properties:
             status:
               type: string
               enum: [verified, unverified]
             verified:
               type: boolean
+            checkComplete:
+              type: boolean
+              description: Whether the Horizon and stellar.toml checks completed successfully
             checkedAt:
               type: string
               format: date-time
@@ -5915,7 +5922,7 @@ components:
               nullable: true
         provenance:
           type: object
-          required: [source, checkedAt, tomlUrl, verified]
+          required: [source, checkedAt, tomlUrl, verified, checkComplete]
           properties:
             source:
               type: string
@@ -5927,6 +5934,9 @@ components:
               nullable: true
             verified:
               type: boolean
+            checkComplete:
+              type: boolean
+              description: Whether the metadata lookup completed successfully
 
     AssetsResponse:
       type: object

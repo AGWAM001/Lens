@@ -49,6 +49,7 @@ const aggregated = (over: Partial<AggregatedPriceFields> = {}): AggregatedPriceF
   sources: 3,
   confidence: 'high',
   lastTradeAgeSeconds: 12,
+  lastObservationAgeSeconds: 12,
   stale: false,
   ...over,
 })

@@ -430,7 +430,7 @@ describe('aggregator/vwap.ts', () => {
         }
 
         // Last trade timestamp
-        if (sql.includes('MAX(timestamp) as last_trade')) {
+        if (sql.includes('as last_trade')) {
           return { rows: [{ last_trade: lastTradeDate ? lastTradeDate.toISOString() : null }] }
         }
 
@@ -697,7 +697,7 @@ describe('aggregator/vwap.ts', () => {
           if (sql.includes('AVG(spot_price::numeric) AS amm_price')) {
             return { rows: [{ amm_price: '0.1' }] }
           }
-          if (sql.includes('MAX(timestamp) as last_trade')) {
+          if (sql.includes('as last_trade')) {
             return {
               rows: [{
                 last_trade: new Date(Date.now() - 10_000).toISOString(),

@@ -5616,6 +5616,11 @@
             "type": "integer",
             "nullable": true
           },
+          "lastObservationAgeSeconds": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Age of the newest observation of any kind, pool snapshots included. Only lastTradeAgeSeconds decides stale."
+          },
           "newestInputObservedAt": {
             "type": "string",
             "format": "date-time",
@@ -5632,7 +5637,7 @@
           },
           "stale": {
             "type": "boolean",
-            "description": "True if the time elapsed since newestInputObservedAt exceeds stalenessThresholdSeconds."
+            "description": "True if the last real trade is at least stalenessThresholdSeconds old, or if the pair has observations but no real trade."
           }
         }
       },
@@ -9023,6 +9028,7 @@
             "required": [
               "status",
               "verified",
+              "checkComplete",
               "checkedAt",
               "tomlUrl"
             ],
@@ -9036,6 +9042,10 @@
               },
               "verified": {
                 "type": "boolean"
+              },
+              "checkComplete": {
+                "type": "boolean",
+                "description": "Whether the Horizon and stellar.toml checks completed successfully"
               },
               "checkedAt": {
                 "type": "string",
@@ -9053,7 +9063,8 @@
               "source",
               "checkedAt",
               "tomlUrl",
-              "verified"
+              "verified",
+              "checkComplete"
             ],
             "properties": {
               "source": {
@@ -9069,6 +9080,10 @@
               },
               "verified": {
                 "type": "boolean"
+              },
+              "checkComplete": {
+                "type": "boolean",
+                "description": "Whether the metadata lookup completed successfully"
               }
             }
           }

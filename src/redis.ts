@@ -49,7 +49,7 @@ redis.on('error', (err) => {
   suppressedRedisErrors = 0
 })
 
-type CacheName = 'price' | 'snapshot' | 'asset'
+type CacheName = 'price' | 'snapshot' | 'asset' | 'tvl'
 
 async function readCache(cache: CacheName, key: string): Promise<string | null> {
   let value: string | null
@@ -101,9 +101,19 @@ export async function setCachedSnapshot(network: NetworkName, data: object, ttlS
  *
  * Both sides swallow their errors: an unreachable Redis means a slower lookup,
  * never a failed one.
+ * Verified responses are also held under a separate, longer-lived key so an
+ * upstream outage during refresh can reuse the last known good result.
  */
 export async function getCachedAsset(network: string, assetKey: string): Promise<string | null> {
   return readCache('asset', `lens:${network}:asset:${assetKey}`)
+}
+
+export async function getCachedLastGoodAsset(network: string, assetKey: string): Promise<string | null> {
+  try {
+    return await redis.get(`lens:${network}:asset:last-good:${assetKey}`)
+  } catch {
+    return null
+  }
 }
 
 export async function setCachedAsset(
@@ -113,4 +123,57 @@ export async function setCachedAsset(
   ttlSeconds: number
 ): Promise<void> {
   await writeCache('asset', `lens:${network}:asset:${assetKey}`, data, ttlSeconds)
+
+  const hasGoodVerification =
+    'verified' in data &&
+    data.verified === true &&
+    'verification' in data &&
+    typeof data.verification === 'object' &&
+    data.verification !== null &&
+    (!('checkComplete' in data.verification) || data.verification.checkComplete !== false)
+  if (!hasGoodVerification) return
+  try {
+    await redis.set(
+      `lens:${network}:asset:last-good:${assetKey}`,
+      JSON.stringify(data),
+      'EX',
+      Math.max(1, ttlSeconds * 2)
+    )
+  } catch {
+    // Without the last-good copy a later outage is only answered as incomplete.
+  }
+}
+
+/**
+ * TVL cache. Keyed by network (and, for history, the requested window) so a
+ * testnet result is never served to a mainnet caller and a 24h history is not
+ * served for a 720h request. Short TTL aligned with the REST /tvl Cache-Control
+ * max-age (120s); see config.cache.tvlTtl.
+ */
+export async function getCachedTvl(network: NetworkName): Promise<string | null> {
+  return readCache('tvl', `lens:tvl:${network}`)
+}
+
+export async function setCachedTvl(
+  network: NetworkName,
+  data: object,
+  ttlSeconds: number,
+): Promise<void> {
+  await writeCache('tvl', `lens:tvl:${network}`, data, ttlSeconds)
+}
+
+export async function getCachedTvlHistory(
+  network: NetworkName,
+  windowHours: number,
+): Promise<string | null> {
+  return readCache('tvl', `lens:tvl:history:${network}:${windowHours}`)
+}
+
+export async function setCachedTvlHistory(
+  network: NetworkName,
+  windowHours: number,
+  data: object,
+  ttlSeconds: number,
+): Promise<void> {
+  await writeCache('tvl', `lens:tvl:history:${network}:${windowHours}`, data, ttlSeconds)
 }

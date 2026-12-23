@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app'
 import { pgPool } from '../src/db'
+import * as redisCache from '../src/redis'
 
 describe('GET /tvl (Issue #284)', () => {
   let app: FastifyInstance
@@ -13,6 +14,12 @@ describe('GET /tvl (Issue #284)', () => {
 
   afterAll(async () => {
     await app.close()
+  })
+
+  // A local Redis must not hand the answer of one test to the next.
+  beforeEach(() => {
+    vi.spyOn(redisCache, 'getCachedTvl').mockResolvedValue(null)
+    vi.spyOn(redisCache, 'getCachedTvlHistory').mockResolvedValue(null)
   })
 
   it('rejects invalid network parameter', async () => {

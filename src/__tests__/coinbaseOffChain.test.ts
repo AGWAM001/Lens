@@ -170,7 +170,7 @@ async function fakeQuery(sql: string, params: unknown[] = []) {
     const last = rows[rows.length - 1]
     return { rows: [{ price_24h_ago: first?.price ?? null, price_now: last?.price ?? null, price_change_24h: null }] }
   }
-  if (sql.includes('MAX(timestamp) as last_trade')) {
+  if (sql.includes('as last_trade')) {
     const last = rows[rows.length - 1]
     return { rows: [{ last_trade: last ? last.timestamp.toISOString() : null, input_count: String(rows.length) }] }
   }

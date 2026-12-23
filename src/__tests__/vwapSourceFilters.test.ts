@@ -324,7 +324,7 @@ describe('Issue #652: VWAP on-chain source filters & failure handling', () => {
     const fiftyMinAgo = new Date(Date.now() - 50 * 60 * 1000).toISOString()
 
     mocks.query.mockImplementation(async (sql: string, params?: any[]) => {
-      if (sql.includes('MAX(timestamp) as last_trade')) {
+      if (sql.includes('as last_trade')) {
         expect(params?.[2]).not.toContain('AMM')
         expect(params?.[2]).toContain('SDEX')
         return { rows: [{ last_trade: fiftyMinAgo, input_count: '3' }] }

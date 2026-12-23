@@ -90,10 +90,11 @@ function selectionDepth(
  * Root fields that fan out into several network and database reads each:
  * `depth` reads every AMM pool snapshot plus a fee lookup per pool, `impact`
  * reads the same reserves, and `book` reads the Horizon order book and the
- * pool snapshots. They are the only queries whose cost grows with the number
- * of times a document names them.
+ * pool snapshots. `tvl` and `tvlHistory` scan price_points and pool_snapshots.
+ * They are the only queries whose cost grows with the number of times a
+ * document names them.
  */
-export const COSTLY_ROOT_FIELDS = ['depth', 'impact', 'book'] as const
+export const COSTLY_ROOT_FIELDS = ['depth', 'impact', 'book', 'tvl', 'tvlHistory'] as const
 
 /**
  * How many costly root field selections one document may contain.
@@ -169,7 +170,7 @@ export function costlyRootFieldValidationRules(operationName?: string | null): V
       const requested = costlyRootFieldCount(node, operationName)
       if (requested > MAX_COSTLY_ROOT_FIELDS) {
         context.reportError(new GraphQLError(
-          `Query selects ${requested} expensive trade-cost fields (${COSTLY_ROOT_FIELDS.join(', ')}), ` +
+          `Query selects ${requested} expensive fields (${COSTLY_ROOT_FIELDS.join(', ')}), ` +
           `which exceeds the maximum of ${MAX_COSTLY_ROOT_FIELDS} per request. Split it into several requests.`,
           { nodes: [selectedOperation(node, operationName)!] },
         ))

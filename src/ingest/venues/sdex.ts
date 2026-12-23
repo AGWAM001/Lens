@@ -5,7 +5,7 @@ import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
 import { HorizonRateLimitError, isHorizonRateLimitError } from './horizon'
 import { getHorizonServer } from '../../network/clients'
 import { upsertPricePoints, getIndexerState, setIndexerCursor } from '../../db'
-import { resolvePageLedgers } from '../toid'
+import { calculateStartingCursor, resolvePageLedgers } from '../toid'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -64,7 +64,39 @@ export async function fetchSdexTrades(
 ): Promise<FetchResult<SdexRawTrades | null>> {
   const stateId = `sdex:${network}:${pair.pairKey}`
   const state = await getIndexerState(stateId, network)
-  const cursor = state.cursor ?? '0'
+  let cursor = state.cursor
+  let initialLedger: number | null = state.ledger
+
+  if (!cursor) {
+    if (config.indexer.initialLookbackHours > 0) {
+      try {
+        const latestLedgers = await getHorizonServer(network).ledgers().order('desc').limit(1).call()
+        const curLedger = latestLedgers.records[0]?.sequence ?? null
+        cursor = calculateStartingCursor(config.indexer.initialLookbackHours, curLedger)
+      } catch (err) {
+        log.warn({ pair: pair.pairKey, network, err }, 'failed to fetch latest ledger for lookback, falling back to now')
+        cursor = 'now'
+      }
+    } else {
+      cursor = 'now'
+    }
+
+    if (cursor === 'now') {
+      try {
+        const latestTrade = await getHorizonServer(network).trades().order('desc').limit(1).call()
+        if (latestTrade.records.length > 0 && latestTrade.records[0]?.paging_token) {
+          cursor = latestTrade.records[0].paging_token
+        }
+      } catch (err) {
+        log.warn({ pair: pair.pairKey, network, err }, 'failed to resolve "now" trade paging_token, using "now"')
+      }
+    }
+
+    if (cursor !== 'now') {
+      await setIndexerCursor(stateId, cursor, network, initialLedger ?? undefined)
+      log.info({ pair: pair.pairKey, network, cursor, lookbackHours: config.indexer.initialLookbackHours }, 'fresh SDEX ingester started')
+    }
+  }
 
   try {
     // Cycle-deadline checkpoint (#351): an already-abandoned cycle must not

@@ -3,7 +3,7 @@ import { StrKey } from '@stellar/stellar-sdk'
 import { config, getNetworkConfig, activeNetwork, type NetworkName } from '../config'
 import { createLogger } from '../logger'
 import { getHorizonServer } from '../network/clients'
-import { getCachedAsset, setCachedAsset } from '../redis'
+import { getCachedAsset, getCachedLastGoodAsset, setCachedAsset } from '../redis'
 import { assertUrlSafe, ssrfSafeFetch } from '../net/ssrf'
 import { prisma } from '../db'
 import { getActivePairs } from '../pairsRegistry'
@@ -12,10 +12,12 @@ import type { AssetId } from '../types'
 const log = createLogger('asset-metadata')
 
 export const STELLAR_TOML_MAX_SIZE = 100 * 1024
+export const ASSET_MEMORY_CACHE_MAX_ENTRIES = 1_000
 
 export interface AssetVerificationDetails {
   status: 'verified' | 'unverified'
   verified: boolean
+  checkComplete: boolean
   checkedAt: string
   tomlUrl: string | null
 }
@@ -25,6 +27,7 @@ export interface AssetProvenance {
   checkedAt: string
   tomlUrl: string | null
   verified: boolean
+  checkComplete: boolean
 }
 
 export interface AssetMetadata {
@@ -53,27 +56,183 @@ interface CacheEntry {
   expiresAt: number
 }
 
+interface LastGoodCacheEntry {
+  data: AssetMetadata
+  staleUntil: number
+}
+
 const inMemoryCache = new Map<string, CacheEntry>()
+const lastGoodMemoryCache = new Map<string, LastGoodCacheEntry>()
+const failureLogWindows = new Map<string, number>()
 
 export function clearAssetCache(): void {
   inMemoryCache.clear()
+  lastGoodMemoryCache.clear()
+  failureLogWindows.clear()
 }
 
 function getMemoryCached(key: string): AssetMetadata | null {
   const entry = inMemoryCache.get(key)
   if (!entry) return null
-  if (Date.now() > entry.expiresAt) {
+  const now = Date.now()
+  if (now > entry.expiresAt) {
     inMemoryCache.delete(key)
     return null
   }
+  inMemoryCache.delete(key)
+  inMemoryCache.set(key, entry)
+  return entry.data
+}
+
+function getStaleGoodMemoryCached(key: string): AssetMetadata | null {
+  const entry = lastGoodMemoryCache.get(key)
+  if (!entry || Date.now() > entry.staleUntil) {
+    if (entry) lastGoodMemoryCache.delete(key)
+    return null
+  }
+  lastGoodMemoryCache.delete(key)
+  lastGoodMemoryCache.set(key, entry)
   return entry.data
 }
 
 function setMemoryCached(key: string, data: AssetMetadata, ttlSeconds: number): void {
-  inMemoryCache.set(key, {
-    data,
-    expiresAt: Date.now() + ttlSeconds * 1000,
-  })
+  const now = Date.now()
+  inMemoryCache.delete(key)
+  for (const [cachedKey, cachedEntry] of inMemoryCache) {
+    if (now > cachedEntry.expiresAt) inMemoryCache.delete(cachedKey)
+  }
+  while (inMemoryCache.size >= ASSET_MEMORY_CACHE_MAX_ENTRIES) {
+    const oldestKey = inMemoryCache.keys().next().value
+    if (oldestKey === undefined) break
+    inMemoryCache.delete(oldestKey)
+  }
+  inMemoryCache.set(key, { data, expiresAt: now + ttlSeconds * 1000 })
+
+  if (data.verified && data.verification.checkComplete) {
+    lastGoodMemoryCache.delete(key)
+    for (const [cachedKey, cachedEntry] of lastGoodMemoryCache) {
+      if (now > cachedEntry.staleUntil) lastGoodMemoryCache.delete(cachedKey)
+    }
+    while (lastGoodMemoryCache.size >= ASSET_MEMORY_CACHE_MAX_ENTRIES) {
+      const oldestKey = lastGoodMemoryCache.keys().next().value
+      if (oldestKey === undefined) break
+      lastGoodMemoryCache.delete(oldestKey)
+    }
+    lastGoodMemoryCache.set(key, {
+      data,
+      staleUntil: now + ttlSeconds * 2_000,
+    })
+  }
+}
+
+function logFailedLookupOnce(
+  key: string,
+  asset: AssetId,
+  network: NetworkName,
+  failures: string[],
+  failureWindowSeconds: number,
+): void {
+  const now = Date.now()
+  for (const [failureKey, expiresAt] of failureLogWindows) {
+    if (now >= expiresAt) failureLogWindows.delete(failureKey)
+  }
+  if (failureLogWindows.has(key)) return
+
+  log.warn(
+    { code: asset.code, issuer: asset.issuer, network, failures },
+    'asset verification lookup could not be completed',
+  )
+  failureLogWindows.set(key, now + failureWindowSeconds * 1000)
+  while (failureLogWindows.size > ASSET_MEMORY_CACHE_MAX_ENTRIES) {
+    const oldestKey = failureLogWindows.keys().next().value
+    if (oldestKey === undefined) break
+    failureLogWindows.delete(oldestKey)
+  }
+}
+
+function markCheckIncomplete(data: AssetMetadata): AssetMetadata {
+  return {
+    ...data,
+    verification: { ...data.verification, checkComplete: false },
+    provenance: { ...data.provenance, checkComplete: false },
+  }
+}
+
+function normalizeCachedAsset(data: AssetMetadata): { data: AssetMetadata; legacy: boolean } {
+  const verificationComplete = data.verification?.checkComplete
+  const provenanceComplete = data.provenance?.checkComplete
+  if (typeof verificationComplete === 'boolean' && typeof provenanceComplete === 'boolean') {
+    return { data, legacy: false }
+  }
+
+  const checkComplete =
+    typeof verificationComplete === 'boolean'
+      ? verificationComplete
+      : typeof provenanceComplete === 'boolean'
+        ? provenanceComplete
+        : data.verified
+  return {
+    data: {
+      ...data,
+      verification: { ...data.verification, checkComplete },
+      provenance: { ...data.provenance, checkComplete },
+    },
+    legacy: true,
+  }
+}
+
+type TomlLookupResult =
+  | { ok: true; toml: Record<string, unknown> }
+  | { ok: false; completed: boolean; failure?: string }
+
+/**
+ * Safely fetches and parses the stellar.toml file for a given home domain.
+ * Guards against SSRF and respects the maximum TOML size limit.
+ */
+async function fetchAndParseToml(
+  homeDomain: string,
+): Promise<TomlLookupResult> {
+  try {
+    const tomlUrl = `https://${homeDomain}/.well-known/stellar.toml`
+
+    // Pre-check URL safety against SSRF
+    await assertUrlSafe(tomlUrl, { allowedHosts: config.outbound.allowedHosts })
+
+    const signal = AbortSignal.timeout(config.http.timeoutMs)
+    const res = await ssrfSafeFetch(
+      tomlUrl,
+      {
+        signal,
+        headers: {
+          Accept: 'text/plain, application/toml, text/toml, */*',
+          'User-Agent': 'Lens/0.2.0 (Stellar Asset Metadata Resolver)',
+        },
+      },
+      {
+        allowedHosts: config.outbound.allowedHosts,
+      },
+    )
+
+    if (res.status === 404) {
+      return { ok: false, completed: true }
+    }
+    if (!res.ok) {
+      return { ok: false, completed: false, failure: 'toml_http_error' }
+    }
+
+    const text = await res.text()
+    if (Buffer.byteLength(text, 'utf8') > STELLAR_TOML_MAX_SIZE) {
+      return { ok: false, completed: false, failure: 'toml_too_large' }
+    }
+
+    try {
+      return { ok: true, toml: toml.parse(text) }
+    } catch {
+      return { ok: false, completed: false, failure: 'toml_invalid' }
+    }
+  } catch {
+    return { ok: false, completed: false, failure: 'toml_fetch_failed' }
+  }
 }
 
 /**
@@ -115,6 +274,7 @@ function resolveNativeXlm(): AssetMetadata {
     verification: {
       status: 'verified',
       verified: true,
+      checkComplete: true,
       checkedAt: now,
       tomlUrl: 'https://stellar.org/.well-known/stellar.toml',
     },
@@ -123,51 +283,8 @@ function resolveNativeXlm(): AssetMetadata {
       checkedAt: now,
       tomlUrl: 'https://stellar.org/.well-known/stellar.toml',
       verified: true,
+      checkComplete: true,
     },
-  }
-}
-
-/**
- * Safely fetches and parses the stellar.toml file for a given home domain.
- * Guards against SSRF and respects the maximum TOML size limit.
- */
-async function fetchAndParseToml(
-  homeDomain: string,
-): Promise<{ ok: boolean; toml?: Record<string, unknown>; error?: string }> {
-  try {
-    const tomlUrl = `https://${homeDomain}/.well-known/stellar.toml`
-
-    // Pre-check URL safety against SSRF
-    await assertUrlSafe(tomlUrl, { allowedHosts: config.outbound.allowedHosts })
-
-    const signal = AbortSignal.timeout(config.http.timeoutMs)
-    const res = await ssrfSafeFetch(
-      tomlUrl,
-      {
-        signal,
-        headers: {
-          Accept: 'text/plain, application/toml, text/toml, */*',
-          'User-Agent': 'Lens/0.2.0 (Stellar Asset Metadata Resolver)',
-        },
-      },
-      {
-        allowedHosts: config.outbound.allowedHosts,
-      },
-    )
-
-    if (!res.ok) {
-      return { ok: false, error: `HTTP ${res.status}` }
-    }
-
-    const text = await res.text()
-    if (text.length > STELLAR_TOML_MAX_SIZE) {
-      return { ok: false, error: `File exceeds maximum size of ${STELLAR_TOML_MAX_SIZE} bytes` }
-    }
-
-    const parsed = toml.parse(text)
-    return { ok: true, toml: parsed }
-  } catch (err) {
-    return { ok: false, error: (err as Error).message }
   }
 }
 
@@ -177,8 +294,8 @@ async function fetchAndParseToml(
  * Verification rules:
  * - XLM is native and verified by definition.
  * - An issued asset is verified if and only if the issuer's stellar.toml lists the asset in [[CURRENCIES]].
- * - An absent or failing stellar.toml yields 'unverified' rather than an error.
- * - Responses are cached in Redis and local memory for the configured TTL (default 1h).
+ * - An absent stellar.toml yields 'unverified'; failed lookups are marked incomplete.
+ * - Complete responses are cached for the configured TTL; failures use a short TTL.
  */
 export async function resolveAssetMetadata(
   asset: AssetId,
@@ -193,19 +310,32 @@ export async function resolveAssetMetadata(
 
   const cacheKey = makeAssetCacheKey(network, code, issuer)
   const ttlSeconds = config.cache.assetTtl ?? 3600
+  // Keep transient upstream failures cached briefly to avoid retry storms
+  // without letting one outage suppress a fresh verification for an hour.
+  const failureTtlSeconds = config.cache.assetFailureTtl ?? 60
 
   // 1. Check local in-memory cache
   const memCached = getMemoryCached(cacheKey)
   if (memCached) {
     return memCached
   }
+  const staleGoodMemoryCached = getStaleGoodMemoryCached(cacheKey)
 
   // 2. Check Redis cache
   const redisCached = await getCachedAsset(network, `${code}:${issuer}`)
   if (redisCached) {
     try {
-      const parsed = JSON.parse(redisCached) as AssetMetadata
-      setMemoryCached(cacheKey, parsed, ttlSeconds)
+      const { data: parsed, legacy } = normalizeCachedAsset(JSON.parse(redisCached) as AssetMetadata)
+      const cachedTtl = !parsed.verification.checkComplete
+        ? failureTtlSeconds
+        : ttlSeconds
+      if (!parsed.verification.checkComplete) {
+        logFailedLookupOnce(cacheKey, { code, issuer }, network, ['cached_lookup_status_unknown'], failureTtlSeconds)
+      }
+      setMemoryCached(cacheKey, parsed, cachedTtl)
+      if (legacy) {
+        await setCachedAsset(network, `${code}:${issuer}`, parsed, cachedTtl)
+      }
       return parsed
     } catch {
       // Ignore cache JSON parse failure and proceed to re-resolve
@@ -216,6 +346,8 @@ export async function resolveAssetMetadata(
   let homeDomain: string | null = null
   let contractId: string | null = null
   let tomlUrl: string | null = null
+  let lookupComplete = true
+  const failures: string[] = []
 
   // 3. Query Horizon for issuer home domain and asset info
   try {
@@ -228,8 +360,9 @@ export async function resolveAssetMetadata(
         if (account.home_domain) {
           homeDomain = account.home_domain.trim()
         }
-      } catch (accErr) {
-        log.debug({ issuer, network, err: accErr }, 'could not load issuer account from horizon')
+      } catch {
+        lookupComplete = false
+        failures.push('horizon_account_failed')
       }
 
       // Query Horizon assets endpoint to find contract_id and fallback toml link
@@ -249,12 +382,14 @@ export async function resolveAssetMetadata(
             }
           }
         }
-      } catch (assetErr) {
-        log.debug({ code, issuer, network, err: assetErr }, 'could not query horizon assets endpoint')
+      } catch {
+        lookupComplete = false
+        failures.push('horizon_assets_failed')
       }
     }
-  } catch (err) {
-    log.warn({ code, issuer, network, err }, 'horizon lookup failed for asset')
+  } catch {
+    lookupComplete = false
+    failures.push('horizon_lookup_failed')
   }
 
   // 4. Verify against issuer's stellar.toml
@@ -267,6 +402,10 @@ export async function resolveAssetMetadata(
   if (homeDomain) {
     tomlUrl = `https://${homeDomain}/.well-known/stellar.toml`
     const tomlResult = await fetchAndParseToml(homeDomain)
+    if (!tomlResult.ok && !tomlResult.completed) {
+      lookupComplete = false
+      failures.push(tomlResult.failure ?? 'toml_lookup_failed')
+    }
 
     if (tomlResult.ok && tomlResult.toml) {
       const currencies = (tomlResult.toml.CURRENCIES ?? tomlResult.toml.currencies) as Array<Record<string, unknown>> | undefined
@@ -304,6 +443,28 @@ export async function resolveAssetMetadata(
     }
   }
 
+  if (!lookupComplete) {
+    logFailedLookupOnce(cacheKey, { code, issuer }, network, failures, failureTtlSeconds)
+    let staleGood = staleGoodMemoryCached
+    if (!staleGood) {
+      const lastGoodCached = await getCachedLastGoodAsset(network, `${code}:${issuer}`)
+      if (lastGoodCached) {
+        try {
+          const parsed = JSON.parse(lastGoodCached) as AssetMetadata
+          if (parsed.verified) staleGood = parsed
+        } catch {
+          // Ignore corrupt last-good cache data and return an incomplete result.
+        }
+      }
+    }
+    if (staleGood) {
+      const fallback = markCheckIncomplete(staleGood)
+      setMemoryCached(cacheKey, fallback, failureTtlSeconds)
+      await setCachedAsset(network, `${code}:${issuer}`, fallback, failureTtlSeconds)
+      return fallback
+    }
+  }
+
   const result: AssetMetadata = {
     code,
     issuer,
@@ -321,6 +482,7 @@ export async function resolveAssetMetadata(
     verification: {
       status,
       verified,
+      checkComplete: lookupComplete,
       checkedAt: now,
       tomlUrl,
     },
@@ -329,12 +491,14 @@ export async function resolveAssetMetadata(
       checkedAt: now,
       tomlUrl,
       verified,
+      checkComplete: lookupComplete,
     },
   }
 
   // 5. Store in caches
-  setMemoryCached(cacheKey, result, ttlSeconds)
-  await setCachedAsset(network, `${code}:${issuer}`, result, ttlSeconds)
+  const cacheTtl = lookupComplete ? ttlSeconds : failureTtlSeconds
+  setMemoryCached(cacheKey, result, cacheTtl)
+  await setCachedAsset(network, `${code}:${issuer}`, result, cacheTtl)
 
   return result
 }

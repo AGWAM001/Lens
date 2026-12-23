@@ -10,6 +10,7 @@
 import 'dotenv/config'
 import { randomBytes, createHash } from 'crypto'
 import { PrismaClient } from '@prisma/client'
+import { defaultKeyExpiry } from '../src/api/keyLifetime'
 
 function parseArgs(argv: string[]): Record<string, string> {
   const args: Record<string, string> = {}
@@ -37,6 +38,8 @@ async function main() {
   const rawScopes = args.scopes ?? args.scope
   const scopes = rawScopes ? rawScopes.split(',').map((s) => s.trim()).filter(Boolean) : undefined
 
+  const expiresAt = defaultKeyExpiry()
+
   const plaintext = `lens_${randomBytes(24).toString('hex')}`
   const hash = createHash('sha256').update(plaintext, 'utf8').digest('hex')
 
@@ -49,6 +52,7 @@ async function main() {
         ...(ratePerMin !== undefined ? { ratePerMin } : {}),
         ...(ratePerDay !== undefined ? { ratePerDay } : {}),
         ...(scopes !== undefined ? { scopes } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
       },
     })
 
@@ -58,6 +62,7 @@ async function main() {
     console.log(`   ratePerMin: ${record.ratePerMin}`)
     console.log(`   ratePerDay: ${record.ratePerDay}`)
     console.log(`   scopes:     ${record.scopes?.join(', ') || '(all)'}`)
+    console.log(`   expires:    ${record.expiresAt?.toISOString() ?? 'never'}`)
     console.log('')
     console.log('   Plaintext key (store it now — it will not be shown again):')
     console.log(`   ${plaintext}`)

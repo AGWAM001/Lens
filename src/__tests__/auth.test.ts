@@ -1072,6 +1072,61 @@ describe('admin credential and attribution endpoints', () => {
     const res = await app.inject({ method: 'POST', url: '/admin/keys', headers: legacyHeaders, payload: { label: 'acme' } })
     expect(res.statusCode).toBe(201)
     expect(mockCreate.mock.calls[0][0].data.createdByAdminId).toBe('legacy')  })
+
+  describe('API key expiry on creation', () => {
+    it('honours an explicit expiresAt', async () => {
+      echoCreate()
+      const future = new Date(Date.now() + 30 * 86_400_000)
+      const app = await buildAdminApp()
+      const res = await app.inject({
+        method: 'POST', url: '/admin/keys', headers: legacyHeaders,
+        payload: { label: 'acme', expiresAt: future.toISOString() },
+      })
+      expect(res.statusCode).toBe(201)
+      expect(new Date(res.json().expiresAt).getTime()).toBe(future.getTime())
+    })
+
+    it('applies API_KEY_DEFAULT_LIFETIME_DAYS when expiresAt is omitted', async () => {
+      vi.stubEnv('API_KEY_DEFAULT_LIFETIME_DAYS', '30')
+      echoCreate()
+      const app = await buildAdminApp()
+      const before = Date.now()
+      const res = await app.inject({ method: 'POST', url: '/admin/keys', headers: legacyHeaders, payload: { label: 'acme' } })
+      expect(res.statusCode).toBe(201)
+      const expires = new Date(res.json().expiresAt).getTime()
+      expect(expires).toBeGreaterThanOrEqual(before + 30 * 86_400_000)
+      expect(expires).toBeLessThanOrEqual(Date.now() + 30 * 86_400_000)
+    })
+
+    it('sets no expiry when the variable is unset', async () => {
+      vi.stubEnv('API_KEY_DEFAULT_LIFETIME_DAYS', undefined)
+      echoCreate()
+      const app = await buildAdminApp()
+      const res = await app.inject({ method: 'POST', url: '/admin/keys', headers: legacyHeaders, payload: { label: 'acme' } })
+      expect(res.statusCode).toBe(201)
+      expect(mockCreate.mock.calls[0][0].data.expiresAt).toBeUndefined()
+    })
+
+    it('creates no key when the default lifetime is not a whole number', async () => {
+      echoCreate()
+      const app = await buildAdminApp()
+      for (const bad of ['30d', '-1', '1.5']) {
+        vi.stubEnv('API_KEY_DEFAULT_LIFETIME_DAYS', bad)
+        const res = await app.inject({ method: 'POST', url: '/admin/keys', headers: legacyHeaders, payload: { label: 'acme' } })
+        expect(res.statusCode).toBe(500)
+      }
+      expect(mockCreate).not.toHaveBeenCalled()
+    })
+
+    it('mints a non-expiring key when the default lifetime is 0', async () => {
+      vi.stubEnv('API_KEY_DEFAULT_LIFETIME_DAYS', '0')
+      echoCreate()
+      const app = await buildAdminApp()
+      const res = await app.inject({ method: 'POST', url: '/admin/keys', headers: legacyHeaders, payload: { label: 'acme' } })
+      expect(res.statusCode).toBe(201)
+      expect(mockCreate.mock.calls[0][0].data.expiresAt).toBeUndefined()
+    })
+  })
 })
 describe('lastUsedAt recording & throttling', () => {
   it('records lastUsedAt on successful authentication', async () => {

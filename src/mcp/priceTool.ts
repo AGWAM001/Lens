@@ -30,6 +30,7 @@ export interface AggregatedPriceFields {
   sources: number
   confidence: 'high' | 'medium' | 'low' | 'unknown'
   lastTradeAgeSeconds: number | null
+  lastObservationAgeSeconds: number | null
   stale: boolean
 }
 
@@ -68,6 +69,7 @@ export type LensPriceResult = {
   sources: number
   confidence: AggregatedPriceFields['confidence']
   lastTradeAgeSeconds: number | null
+  lastObservationAgeSeconds: number | null
   stale: boolean
   vwap1m: number
   vwap5m: number
@@ -162,6 +164,7 @@ export const lensPriceToolDefinition = () => ({
       sources: { type: 'integer' },
       confidence: { type: 'string', enum: ['high', 'medium', 'low', 'unknown'] },
       lastTradeAgeSeconds: { type: ['number', 'null'] },
+      lastObservationAgeSeconds: { type: ['number', 'null'] },
       stale: { type: 'boolean' },
       vwap1m: { type: 'number' },
       vwap5m: { type: 'number' },
@@ -181,7 +184,8 @@ export const lensPriceToolDefinition = () => ({
     },
     required: [
       'network', 'pairKey', 'base', 'quote', 'direction', 'orientation', 'price', 'sources',
-      'confidence', 'lastTradeAgeSeconds', 'stale', 'vwap1m', 'vwap5m', 'vwap1h', 'vwap24h',
+      'confidence', 'lastTradeAgeSeconds', 'lastObservationAgeSeconds', 'stale',
+      'vwap1m', 'vwap5m', 'vwap1h', 'vwap24h',
       'priceChange24h', 'volume24h', 'sdexPrice', 'ammPrice', 'sdexVolume24h', 'ammVolume24h',
       'bestRoute', 'lastUpdated',
     ],
@@ -424,6 +428,7 @@ export async function readLensPrice(
       sources: agg.sources,
       confidence: agg.confidence,
       lastTradeAgeSeconds: agg.lastTradeAgeSeconds,
+      lastObservationAgeSeconds: agg.lastObservationAgeSeconds,
       stale: agg.stale,
       vwap1m: agg.vwap1m,
       vwap5m: agg.vwap5m,

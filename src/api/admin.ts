@@ -10,6 +10,7 @@ import {
   sendAdminAuthFailure,
   ADMIN_CREDENTIAL_PREFIX,
 } from './auth'
+import { defaultKeyExpiry } from './keyLifetime'
 import { copyUsageHistory } from '../x402/metering'
 
 import { apiError } from '../errors'
@@ -178,7 +179,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         return reply.status(400).send(formatValidationError(parsed.error))
       }
       const { label, expiresAt, ratePerMin, ratePerDay, monthlyQuotaCents, dailyQuotaCents, overagePolicy, scopes } = parsed.data
-      const expiration = expiresAt === undefined ? undefined : new Date(expiresAt)
+      const expiration = expiresAt === undefined ? defaultKeyExpiry() : new Date(expiresAt)
 
       // Generate the key, store only its hash, and return the plaintext once.
       const plaintext = generateApiKey()
@@ -333,6 +334,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
       const overlapEndsAt = new Date(Date.now() + overlapHours * 3600 * 1000)
 
+      // Read before the old key is touched: a bad setting throws here, and must
+      // not leave the old key with an end date and no replacement.
+      const replacementExpiry = defaultKeyExpiry()
+
       // Set bounded expiration on old key so it automatically stops working when overlap ends
       await prisma.apiKey.update({
         where: { id: oldKey.id },
@@ -362,6 +367,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           // a key which cannot do what the old one did.
           scopes: oldKey.scopes ?? [],
           createdByAdminId: admin.id,
+          ...(replacementExpiry ? { expiresAt: replacementExpiry } : {}),
         },
       })
 
@@ -372,6 +378,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         id: newKey.id,
         key: plaintext,
         label: newKey.label,
+        expiresAt: newKey.expiresAt,
         oldKeyId: oldKey.id,
         overlapEndsAt: overlapEndsAt.toISOString(),
         overlapHours,

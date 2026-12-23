@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   },
   horizon: {
     mockCall: vi.fn(),
+    mockTradesCall: vi.fn(),
+    mockLedgersCall: vi.fn(),
+    mockCursor: vi.fn(),
   }
 }))
 
@@ -25,12 +28,25 @@ vi.mock('@stellar/stellar-sdk', async (importOriginal) => {
   
   class MockServer {
     constructor() {}
-    trades() { return this }
+    trades() { return new MockTradesCallBuilder() }
+    ledgers() { return new MockLedgersCallBuilder() }
+  }
+
+  class MockTradesCallBuilder {
     forAssetPair() { return this }
-    cursor() { return this }
+    cursor(c: string) {
+      mocks.horizon.mockCursor(c)
+      return this
+    }
     limit() { return this }
     order() { return this }
     call() { return mocks.horizon.mockCall() }
+  }
+
+  class MockLedgersCallBuilder {
+    order() { return this }
+    limit() { return this }
+    call() { return mocks.horizon.mockLedgersCall() }
   }
 
   return {
@@ -241,5 +257,38 @@ describe('SDEX Ingester', () => {
         isHorizonRateLimitError(Object.assign(new Error('Not Found'), { response: { status: 404 } })),
       ).toBe(false)
     })
+  })
+
+  it('starts fresh ingester from now by default when no saved cursor exists', async () => {
+    mocks.db.getIndexerState.mockResolvedValue({ cursor: null, ledger: null })
+    // Mock the trades call: first call is for resolving "now" trade token, second call is fetching trades with that cursor
+    mocks.horizon.mockCall
+      .mockResolvedValueOnce({ records: [{ paging_token: '999999-0' }] })
+      .mockResolvedValueOnce({ records: [] })
+
+    await ingestPair(mockPair as any)
+
+    // Verify setIndexerCursor was called with resolved cursor to save starting position
+    expect(mocks.db.setIndexerCursor).toHaveBeenCalledWith(
+      'sdex:testnet:XLM-USD',
+      '999999-0',
+      'testnet',
+      undefined
+    )
+    // Verify cursor('999999-0') was passed to Horizon call chain
+    expect(mocks.horizon.mockCursor).toHaveBeenCalledWith('999999-0')
+  })
+
+  it('does not save literal "now" as cursor when latest trade lookup fails (#636)', async () => {
+    mocks.db.getIndexerState.mockResolvedValue({ cursor: null, ledger: null })
+    // First call (resolving "now" trade token) fails; second call (fetching trades) returns empty
+    mocks.horizon.mockCall
+      .mockRejectedValueOnce(new Error('Horizon timeout'))
+      .mockResolvedValueOnce({ records: [] })
+
+    await ingestPair(mockPair as any)
+
+    expect(mocks.db.setIndexerCursor).not.toHaveBeenCalled()
+    expect(mocks.horizon.mockCursor).toHaveBeenCalledWith('now')
   })
 })

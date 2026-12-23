@@ -47,3 +47,12 @@ server with no `ADMIN_TOKEN` still accepts a valid named credential; anything
 else gets `503 admin_not_configured`.
 
 Each key records the admin who created it in `created_by_admin_id`.
+
+## Key lifetime
+
+A new key has no expiry unless `API_KEY_DEFAULT_LIFETIME_DAYS` is set. With it
+set, keys from `POST /admin/keys`, key rotation and `npm run key:issue` expire
+that many days after creation; `0` or an empty value means no expiry, and a value
+that is not a whole number is an error. Pass `expiresAt` to `POST /admin/keys` to
+choose a date for one key. There is no lifetime by default because a key must not
+stop working on a date nobody chose.
