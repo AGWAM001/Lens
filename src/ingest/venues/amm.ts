@@ -1,7 +1,7 @@
 import { amm_snapshots_total, trades_ingested_total, last_trade_timestamp, markIngestSuccess } from '../../metrics'
 import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../../config'
 import { upsertPricePoints, getIndexerState, setIndexerCursor, prisma } from '../../db'
-import { resolvePageLedgers } from '../toid'
+import { calculateStartingCursor, resolvePageLedgers } from '../toid'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -218,7 +218,48 @@ export async function ingestPoolTrades(
 ): Promise<void> {
   const stateId = `amm:${network}:${pool.id}`
   const state = await getIndexerState(stateId, network)
-  const cursor = state.cursor ?? '0'
+  let cursor = state.cursor
+  let initialLedger: number | null = state.ledger
+
+  if (!cursor) {
+    if (config.indexer.initialLookbackHours > 0) {
+      try {
+        const latestLedgerData = await fetchHorizonJson<any>(
+          `${getNetworkConfig(network).horizon.url}/ledgers?order=desc&limit=1`,
+          network,
+          { signal }
+        )
+        const curLedger = latestLedgerData._embedded?.records?.[0]?.sequence ?? null
+        cursor = calculateStartingCursor(config.indexer.initialLookbackHours, curLedger)
+      } catch (err) {
+        log.warn({ poolId: pool.id, network, err }, 'failed to fetch latest ledger for lookback, falling back to now')
+        cursor = 'now'
+      }
+    } else {
+      cursor = 'now'
+    }
+
+    if (cursor === 'now') {
+      try {
+        const latestTradeData = await fetchHorizonJson<any>(
+          `${getNetworkConfig(network).horizon.url}/trades?order=desc&limit=1`,
+          network,
+          { signal }
+        )
+        const rec = latestTradeData._embedded?.records?.[0]
+        if (rec?.paging_token) {
+          cursor = rec.paging_token
+        }
+      } catch (err) {
+        log.warn({ poolId: pool.id, network, err }, 'failed to resolve "now" trade paging_token, using "now"')
+      }
+    }
+
+    if (cursor !== 'now') {
+      await setIndexerCursor(stateId, cursor, network, initialLedger ?? undefined)
+      log.info({ poolId: pool.id, network, cursor, lookbackHours: config.indexer.initialLookbackHours }, 'fresh AMM ingester started')
+    }
+  }
 
   try {
     if (signal?.aborted) return
