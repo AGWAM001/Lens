@@ -111,7 +111,7 @@ describe('Peg Deviation Alerts', () => {
       expect(tracker.getStatus()).toBe('depegged')
       expect(res).not.toBeNull()
       expect(res?.eventType).toBe('deviation')
-      expect(res?.sustainedDurationMs).toBe(30_000)
+      expect(res).toMatchObject({ sustainedDurationMs: 30_000 })
     })
   })
 
@@ -284,7 +284,7 @@ describe('Peg Deviation Alerts', () => {
 
   describe('Webhook delivery integration', () => {
     it('dispatches webhook using deliverJsonWithRetries when url and secret are provided', async () => {
-      const spy = vi.spyOn(delivery, 'deliverJsonWithRetries').mockResolvedValue(undefined)
+      const spy = vi.spyOn(delivery, 'deliverJsonWithRetries').mockResolvedValue(true)
 
       const tracker = new PegDeviationTracker({
         asset: 'USDC',

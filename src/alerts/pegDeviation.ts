@@ -1,4 +1,7 @@
+import { createLogger } from '../logger'
 import { deliverJsonWithRetries } from './delivery'
+
+const log = createLogger('alert:peg-deviation')
 
 export type PegAlertEventType = 'deviation' | 'recovery'
 export type PegDeviationDirection = 'above' | 'below'
@@ -189,7 +192,7 @@ function resolveBand(config: PegDeviationConfig): number {
 export async function deliverPegAlert(
   destination: { url: string; secret: string },
   payload: PegAlertPayload
-): Promise<void> {
+): Promise<boolean> {
   return deliverJsonWithRetries(destination.url, payload, destination.secret)
 }
 
@@ -199,12 +202,12 @@ export class PegDeviationTracker {
 
   private status: PegMonitorStatus = 'pegged'
   private deviationStartTime: number | null = null
-  private deviationTicks: PegPriceObservation[] = []
+  private deviationSamples = 0
   private observedVenues = new Set<string>()
 
   // For sustained recovery tracking if recoveryDurationMs > 0
   private recoveryStartTime: number | null = null
-  private recoveryTicks: PegPriceObservation[] = []
+  private recoverySamples = 0
   private recoveryVenues = new Set<string>()
 
   constructor(
@@ -243,10 +246,10 @@ export class PegDeviationTracker {
   public reset(): void {
     this.status = 'pegged'
     this.deviationStartTime = null
-    this.deviationTicks = []
+    this.deviationSamples = 0
     this.observedVenues.clear()
     this.recoveryStartTime = null
-    this.recoveryTicks = []
+    this.recoverySamples = 0
     this.recoveryVenues.clear()
   }
 
@@ -273,11 +276,11 @@ export class PegDeviationTracker {
     if (isDeviated) {
       // Devation observed
       this.recoveryStartTime = null
-      this.recoveryTicks = []
+      this.recoverySamples = 0
       this.recoveryVenues.clear()
 
       venues.forEach(v => this.observedVenues.add(v))
-      this.deviationTicks.push(observation)
+      this.deviationSamples += 1
 
       if (this.status === 'pegged') {
         this.status = 'deviating'
@@ -286,7 +289,7 @@ export class PegDeviationTracker {
         // Check if single tick can fire (only if sustainedDurationMs == 0 and minSamples <= 1)
         const minSamples = this.config.minSamples ?? 2
         const elapsed = tickTime - this.deviationStartTime
-        if (elapsed >= this.config.sustainedDurationMs && this.deviationTicks.length >= minSamples) {
+        if (elapsed >= this.config.sustainedDurationMs && this.deviationSamples >= minSamples) {
           return this.fireDeviationAlert(price, tickTime)
         }
         return null
@@ -297,7 +300,7 @@ export class PegDeviationTracker {
         const startTime = this.deviationStartTime ?? tickTime
         const elapsed = tickTime - startTime
 
-        if (elapsed >= this.config.sustainedDurationMs && this.deviationTicks.length >= minSamples) {
+        if (elapsed >= this.config.sustainedDurationMs && this.deviationSamples >= minSamples) {
           return this.fireDeviationAlert(price, tickTime)
         }
         return null
@@ -328,7 +331,7 @@ export class PegDeviationTracker {
 
       if (this.status === 'depegged' || this.status === 'recovering') {
         venues.forEach(v => this.recoveryVenues.add(v))
-        this.recoveryTicks.push(observation)
+        this.recoverySamples += 1
 
         const recoveryDurationMs = this.config.recoveryDurationMs ?? 0
         if (recoveryDurationMs <= 0) {
@@ -363,7 +366,7 @@ export class PegDeviationTracker {
       startTime,
       tickTime,
       venues.length > 0 ? venues : (this.config.network ? [this.config.network] : ['unknown']),
-      this.deviationTicks.length
+      this.deviationSamples
     )
 
     this.dispatchPayload(payload)
@@ -382,7 +385,7 @@ export class PegDeviationTracker {
       startTime,
       tickTime,
       venues.length > 0 ? venues : (this.config.network ? [this.config.network] : ['unknown']),
-      this.deviationTicks.length + this.recoveryTicks.length
+      this.deviationSamples + this.recoverySamples
     )
 
     this.reset()
@@ -395,7 +398,7 @@ export class PegDeviationTracker {
       try {
         this.onAlert(payload)
       } catch (err) {
-        console.error('[PegDeviationTracker] onAlert callback failed:', (err as Error).message)
+        log.error({ err }, 'onAlert callback failed')
       }
     }
 
@@ -403,9 +406,11 @@ export class PegDeviationTracker {
       deliverPegAlert(
         { url: this.config.url, secret: this.config.secret },
         payload
-      ).catch(err => {
-        console.error(`[PegDeviationTracker] Webhook delivery failed to ${this.config.url}:`, (err as Error).message)
-      })
+      )
+        .then(ok => {
+          if (!ok) log.warn({ asset: payload.asset, eventType: payload.eventType }, 'peg alert was not delivered')
+        })
+        .catch(err => log.error({ err }, 'peg alert delivery failed'))
     }
   }
 }
