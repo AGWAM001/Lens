@@ -85,7 +85,10 @@ interface FeedOptions {
   resolution?: number
   published?: Record<string, { price: bigint; timestamp: number }>
   reportError?: Error
+  /** Per-call report failures, consumed in order; null means that call lands. */
+  reportErrors?: (Error | null)[]
   parametersError?: Error
+  lastPriceError?: Error
 }
 
 /** A feed that records instead of acting. */
@@ -110,11 +113,14 @@ function fakeFeed(options: FeedOptions = {}) {
     },
     async lastPrice(asset) {
       calls.lastPrice.push(asset)
+      if (options.lastPriceError) throw options.lastPriceError
       const entry = options.published?.[key(asset)]
       return entry ?? null
     },
     async report(input) {
       calls.report.push(input)
+      const sequenced = options.reportErrors?.[calls.report.length - 1]
+      if (sequenced) throw sequenced
       if (options.reportError) throw options.reportError
       return { txHash: 'txhash-1', ledger: 42 }
     },
@@ -125,7 +131,10 @@ function fakeFeed(options: FeedOptions = {}) {
 function fakeDeps(
   feed: Sep40Feed,
   aggregateValue: Partial<AggregateSource> = {},
-  venues: string[] = ['SDEX', 'aquarius_amm']
+  venues: string[] = ['SDEX', 'aquarius_amm'],
+  // Runs after the row is captured, so a throwing impl still counts as an
+  // insert attempt. Receives the 0-based attempt index.
+  recordImpl?: (row: any, attempt: number) => Promise<void> | void
 ) {
   const seen = { aggregate: [] as [string, string][], venues: [] as [string, string][], records: [] as any[] }
   const deps: PublicationDeps = {
@@ -141,6 +150,7 @@ function fakeDeps(
     },
     async record(row) {
       seen.records.push(row)
+      if (recordImpl) await recordImpl(row, seen.records.length - 1)
     },
   }
   return { deps, seen }
@@ -282,15 +292,124 @@ describe('runPublicationCycle', () => {
     expect(row.txHash).toBe('txhash-1')
   })
 
-  it('audits a failed write with the number it tried to publish', async () => {
-    const { feed, calls } = fakeFeed({ reportError: new FeedWriteError('contract rejected the report: NotNewer') })
+  it('audits a failed write with the number it tried to publish (#756)', async () => {
+    const { feed, calls } = fakeFeed({
+      reportError: new FeedWriteError('contract rejected the report: NotNewer', 'txhash-failed'),
+    })
     const { deps, seen } = fakeDeps(feed)
     const cycle = await runPublicationCycle('testnet', deps, NOW_MS)
     expect(calls.report).toHaveLength(1)
     expect(cycle.failed).toEqual([configMock.pair.pairKey])
+    expect(cycle.published).toEqual([])
     expect(seen.records).toHaveLength(1)
-    expect(seen.records[0].state).toBe('failed')
-    expect(seen.records[0].errorMessage).toContain('NotNewer')
+    const row = seen.records[0]
+    expect(row.state).toBe('failed')
+    expect(row.errorMessage).toContain('NotNewer')
+    // The number itself, not just the failure: 0.05 USDC per XLM inverted
+    // against the XLM base is 20, scaled at the feed's 14 decimals.
+    expect(row.price).toBe(20)
+    expect(row.scaledPrice).toBe('2000000000000000')
+    expect(row.trigger).toBe('first_report')
+    expect(row.venues).toBe('SDEX,aquarius_amm')
+    expect(row.sourceCount).toBe(2)
+    expect(row.feedTimestamp).toBe(TICK)
+    expect(row.deviationPct).toBeNull() // first report: nothing on chain to deviate from
+    expect(row.txHash).toBe('txhash-failed')
+  })
+
+  it('audits a failed deviation write with its deviation (#756)', async () => {
+    const { feed } = fakeFeed({
+      published: { [`stellar:${USDC_SAC_ID}`]: { price: 1_000_000_000_000_000n, timestamp: TICK - 300 } },
+      reportError: new FeedWriteError('contract rejected the report'),
+    })
+    const { deps, seen } = fakeDeps(feed, { price: 0.06 })
+    const cycle = await runPublicationCycle('testnet', deps, NOW_MS)
+    expect(cycle.failed).toEqual([configMock.pair.pairKey])
+    const row = seen.records[0]
+    expect(row.state).toBe('failed')
+    expect(row.trigger).toBe('deviation')
+    expect(row.price).toBeCloseTo(16.666666666666668)
+    expect(row.scaledPrice).toBe('1666666666666667')
+    expect(row.deviationPct).toBeCloseTo(66.66666666666667)
+    expect(row.feedTimestamp).toBe(TICK)
+    expect(row.venues).toBe('SDEX,aquarius_amm')
+    expect(row.sourceCount).toBe(2)
+  })
+
+  it('leaves not-yet-computed fields null when the attempt fails before a number exists (#756)', async () => {
+    const { feed, calls } = fakeFeed()
+    const { deps, seen } = fakeDeps(feed)
+    deps.aggregate = async () => {
+      throw new Error('aggregate store unavailable')
+    }
+    const cycle = await runPublicationCycle('testnet', deps, NOW_MS)
+    expect(calls.report).toHaveLength(0)
+    expect(cycle.failed).toEqual([configMock.pair.pairKey])
+    const row = seen.records[0]
+    expect(row.state).toBe('failed')
+    expect(row.price).toBeNull()
+    expect(row.scaledPrice).toBeNull()
+    expect(row.trigger).toBeNull()
+    expect(row.venues).toBeNull()
+    expect(row.sourceCount).toBeNull()
+    expect(row.feedTimestamp).toBeNull()
+    expect(row.deviationPct).toBeNull()
+    expect(row.errorMessage).toContain('aggregate store unavailable')
+  })
+
+  it('keeps a landed write published when its audit insert fails, retrying the insert once (#756)', async () => {
+    const { feed, calls } = fakeFeed()
+    const { deps, seen } = fakeDeps(feed, {}, undefined, (_row, attempt) => {
+      if (attempt === 0) throw new Error('db connection reset')
+    })
+    const cycle = await runPublicationCycle('testnet', deps, NOW_MS)
+    expect(calls.report).toHaveLength(1)
+    expect(cycle.published).toEqual([configMock.pair.pairKey])
+    expect(cycle.failed).toEqual([])
+    // Two insert attempts, both for the published row — never a failed row.
+    expect(seen.records).toHaveLength(2)
+    expect(seen.records.map(r => r.state)).toEqual(['published', 'published'])
+    expect(seen.records[1].txHash).toBe('txhash-1')
+    expect(seen.records[1].price).toBe(20)
+  })
+
+  it('still reports a landed write as published when the audit insert fails twice (#756)', async () => {
+    const { feed } = fakeFeed()
+    const { deps, seen } = fakeDeps(feed, {}, undefined, () => {
+      throw new Error('db is down')
+    })
+    const cycle = await runPublicationCycle('testnet', deps, NOW_MS)
+    expect(cycle.published).toEqual([configMock.pair.pairKey])
+    expect(cycle.failed).toEqual([])
+    expect(cycle.outcomes[0].decision.publish).toBe(true)
+    // Exactly one retry, and no `failed` row for a transaction that landed.
+    expect(seen.records).toHaveLength(2)
+    expect(seen.records.every(r => r.state === 'published' && r.txHash === 'txhash-1')).toBe(true)
+  })
+
+  it('keeps publishing other pairs after one pair’s write fails (#756)', async () => {
+    const secondPair = { ...configMock.pair, pairKey: `${configMock.pair.pairKey}#2` }
+    const { feed, calls } = fakeFeed({
+      reportErrors: [new FeedWriteError('contract rejected the report'), null],
+    })
+    const { deps, seen } = fakeDeps(feed)
+    deps.pairs = [configMock.pair, secondPair]
+    const cycle = await runPublicationCycle('testnet', deps, NOW_MS)
+    expect(calls.report).toHaveLength(2)
+    expect(cycle.failed).toEqual([configMock.pair.pairKey])
+    expect(cycle.published).toEqual([secondPair.pairKey])
+    expect(seen.records.map(r => r.state)).toEqual(['failed', 'published'])
+    expect(seen.records[0].price).toBe(20)
+  })
+
+  it('aborts the whole cycle when the feed cannot be read mid-cycle (#756)', async () => {
+    const { feed, calls } = fakeFeed({ lastPriceError: new FeedUnavailableError('rpc is down') })
+    const { deps, seen } = fakeDeps(feed)
+    await expect(runPublicationCycle('testnet', deps, NOW_MS)).rejects.toThrow(FeedUnavailableError)
+    expect(calls.report).toHaveLength(0)
+    // Not recorded as a failed publication: nothing was attempted, and the
+    // outer loop's backoff is the response, not an audit row.
+    expect(seen.records).toHaveLength(0)
   })
 
   it('aborts the whole cycle when the feed’s parameters cannot be read', async () => {
